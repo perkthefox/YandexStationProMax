@@ -12,6 +12,7 @@
 #include "assistant/music_speech_gate.hpp"
 #include "assistant/tool_scheduling_policy.hpp"
 #include "assistant/voice_stop_policy.hpp"
+#include "assistant/factory_policy.hpp"
 #include "assistant/wake_interrupt_policy.hpp"
 #include "assistant/assistant_personalization.hpp"
 #include "assistant/assistant_intents.hpp"
@@ -308,6 +309,14 @@ WakeWordSettings AssistantManager::to_ww_settings(const AssistantConfig& c,
                                                   bool wyoming_local_kws) {
     WakeWordSettings ww;
     const bool voice_enabled = c.enabled && is_voice_mode(c.mode);
+    // Keep the large fallback model unloaded while the local package is
+    // starting. Re-evaluate once the capture source and APK are both known.
+    if (voice_enabled && is_alisa_name(c.name) && !c.giga_ezh_enabled &&
+        (factory_speech_.loading() || use_factory_speech(c))) {
+        ww.enabled = false;
+        ww.kws_enabled = false;
+        return ww;
+    }
     const bool wyo_kws = (c.mode == "wyoming" && wyoming_local_kws && c.wake_word_enabled);
     const bool command_barge = voice_enabled && c.voice_commands_enabled();
     ww.quick_music_commands = voice_enabled && c.wake_word_enabled && c.quick_music_commands;
@@ -376,6 +385,11 @@ bool AssistantManager::start(const AssistantConfig& cfg, AssistantCallbacks cb) 
     running_.store(true);
     set_state(AssistantState::Idle);
 
+    legacy_deferred_ = true;
+    factory_speech_.start([this](FactorySpeech::Word word, uint64_t epoch) {
+        factory_command(word, epoch);
+    });
+
     wake_word_.start(to_ww_settings(cfg, sens, is_stock_wake_active(cfg), wyoming_local_kws_.load()), [this](const std::string& kw, uint64_t detected_end) {
         if (!running_.load() || mic_muted_.load()) return;
 
@@ -391,7 +405,7 @@ bool AssistantManager::start(const AssistantConfig& cfg, AssistantCallbacks cb) 
             }
             return;
         }
-        if (!c.enabled || !is_voice_mode(c.mode)) return;
+        if (!c.enabled || !is_voice_mode(c.mode) || use_factory_speech(c)) return;
 
         const auto st = state_.load();
         const bool idle = st == AssistantState::Idle || st == AssistantState::Error;
@@ -410,6 +424,11 @@ bool AssistantManager::start(const AssistantConfig& cfg, AssistantCallbacks cb) 
                                                 alarm_ringing_now);
         switch (action) {
             case WakeKeywordAction::Stop:
+                // The general decoder can lag the compact detector. Keep
+                // the same digital echo veto on its late stop result.
+                if (reply_pending && !alarm_ringing_now &&
+                    ((kw == "стоп" && factory_speech_.echoed(FactorySpeech::Stop, quick_epoch_.load())) ||
+                     (kw == "хватит" && factory_speech_.echoed(FactorySpeech::Enough, quick_epoch_.load())))) break;
                 handle_voice_stop(ascii_and_ru_lower(kw) == "стоп");
                 break;
             case WakeKeywordAction::Interrupt:
@@ -436,6 +455,7 @@ bool AssistantManager::start(const AssistantConfig& cfg, AssistantCallbacks cb) 
         {
             std::lock_guard<std::mutex> lock(quick_pcm_mu_);
             if (!running_ || mic_muted_ || is_active()) return;
+            quick_from_factory_ = false;
             quick_music_pending_ = cmd;
             quick_music_epoch_ = quick_epoch_.load();
         }
@@ -472,6 +492,7 @@ void AssistantManager::stop() {
             session_thread_.join();
         }
     }
+    factory_speech_.stop();
     wake_word_.stop();
     {
         std::lock_guard<std::mutex> slk(stock_mu_);
@@ -497,7 +518,7 @@ void AssistantManager::start_voice_stop_worker() {
     if (!running_ || quick_worker_.joinable()) return;
     quick_worker_ = std::thread([this] {
         while (running_) {
-            bool stop_music = false;
+            bool stop_music = false, factory = false;
             QuickCommand music = QuickCommand::None;
             uint64_t epoch = 0;
             {
@@ -510,6 +531,7 @@ void AssistantManager::start_voice_stop_worker() {
                 quick_stop_pending_ = false;
                 music = quick_music_pending_;
                 epoch = quick_music_epoch_;
+                factory = std::exchange(quick_from_factory_, false);
                 quick_music_pending_ = QuickCommand::None;
             }
             if (!stop_music && music != QuickCommand::None) {
@@ -518,10 +540,10 @@ void AssistantManager::start_voice_stop_worker() {
                 AssistantConfig c;
                 { std::lock_guard<std::mutex> lock(cfg_mu_); c = cfg_; }
                 if (running_ && !mic_muted_ && !remote_turn_ && c.enabled && is_voice_mode(c.mode) &&
-                    c.wake_word_enabled && c.quick_music_commands && !is_active() &&
-                    steady_now_ms() >= wake_suppress_until_ms_.load() &&
+                    c.wake_word_enabled && c.quick_music_commands &&
                     (!cb_.is_alarm_ringing || !cb_.is_alarm_ringing()) &&
-                    (!cb_.is_playback_or_tail_active || !cb_.is_playback_or_tail_active()) &&
+                    (factory || (!is_active() && steady_now_ms() >= wake_suppress_until_ms_.load() &&
+                     (!cb_.is_playback_or_tail_active || !cb_.is_playback_or_tail_active()))) &&
                     cb_.is_music_playing && cb_.is_music_playing() &&
                     epoch == quick_epoch_.load()) {
                     if (music == QuickCommand::Louder || music == QuickCommand::Quieter) {
@@ -530,7 +552,7 @@ void AssistantManager::start_voice_stop_worker() {
                         const char* act = (music == QuickCommand::Next) ? "next"
                             : ((music == QuickCommand::Previous) ? "prev"
                             : ((music == QuickCommand::Pause) ? "pause" : "stop"));
-                        if (cb_.play_quick_chime) cb_.play_quick_chime();
+                        if (!factory && cb_.play_quick_chime) cb_.play_quick_chime();
                         const auto res = cb_.short_music_command(act, false, nullptr);
                         if ((!res.get("ok") || !res.get("ok")->as_bool(false)) && cb_.play_error_chime) {
                             cb_.play_error_chime();
@@ -624,6 +646,7 @@ void AssistantManager::update_config(const AssistantConfig& cfg) {
         if (reload_wake || cfg.kws_keywords != cfg_.kws_keywords ||
             cfg.wake_word_enabled != cfg_.wake_word_enabled ||
             cfg.quick_music_commands != cfg_.quick_music_commands ||
+            cfg.voice_barge_in_mode != cfg_.voice_barge_in_mode ||
             cfg.quick_commands != cfg_.quick_commands || cfg.enabled != cfg_.enabled ||
             cfg.mode != cfg_.mode) quick_epoch_.fetch_add(1);
         if (cfg.mode != cfg_.mode || cfg.enabled != cfg_.enabled ||
@@ -739,7 +762,13 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
     const int64_t now_ms = steady_now_ms();
     last_mic_rms_.store(rms);
     last_noise_rms_.store(noise_rms, std::memory_order_relaxed);
-    last_vqe_input_.store(vqe_input, std::memory_order_relaxed);
+    const bool source_changed = last_vqe_input_.exchange(vqe_input) != vqe_input;
+    if (!factory_speech_.loading() && (legacy_deferred_.exchange(false) || source_changed))
+        wake_word_.update_settings(to_ww_settings(c, sens, is_stock_wake_active(c), wyoming_local_kws_));
+    const bool factory = use_factory_speech(c);
+    const bool factory_vad = factory && (uses_chatgpt_oauth(c) || uses_openai(c)) &&
+        c.openai_turn_mode != "server_vad";
+    const bool model_speech = factory_vad && factory_speech_.talking();
     // VQE's raw noise floor and amplified PCM are different units. Comparing them
     // kept ambient sound classified as speech and renewed listening indefinitely.
     const float activity_rms = vqe_input ? raw_rms : rms;
@@ -747,7 +776,7 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
     const float activity_thresh = vqe_input
         ? vqe_raw_activity_threshold(activity_noise)
         : dialogue_activity_threshold(activity_noise);
-    if (!reply_guard_active && activity_rms >= activity_thresh) {
+    if (!reply_guard_active && (factory_vad ? model_speech : activity_rms >= activity_thresh)) {
         last_speech_ms_.store(now_ms);
     }
     // OpenAI and Gemini full barge-in: after the barge-in gate has fired (>= kTriggerFrames
@@ -762,14 +791,18 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
         }
         voice_gate_playback = !latched;
     }
-    const bool voice_active = vqe_input
+    const bool voice_active = factory_vad ? (model_speech && !voice_gate_playback) : vqe_input
         ? (!voice_gate_playback && activity_rms >= activity_thresh)
         : should_update_live_voice_ms(activity_rms, activity_noise, voice_gate_playback);
     if (voice_active) {
         last_voice_ms_.store(now_ms);
     }
     if ((uses_openai(c) || uses_chatgpt_oauth(c)) && state_.load() != AssistantState::Idle && state_.load() != AssistantState::Error) {
-        if (!voice_gate_playback && activity_rms >= activity_thresh) {
+        if (factory_vad) {
+            // The local model has already confirmed a speech onset.
+            speech_run_frames_.store(voice_active ? 10 : 0);
+            if (voice_active) uncommitted_speech_.store(true);
+        } else if (!voice_gate_playback && activity_rms >= activity_thresh) {
             if (++speech_run_frames_ >= 10) uncommitted_speech_.store(true);
         } else {
             speech_run_frames_.store(0);
@@ -787,7 +820,7 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
         }
     }
 
-    const bool stock_cfg = use_stock_wake_config(c);
+    const bool stock_cfg = !factory && use_stock_wake_config(c);
     if (!stock_cfg) {
         std::lock_guard<std::mutex> slk(stock_mu_);
         if (stock_ready_.load() || stock_fallback_to_kws_.load()) {
@@ -832,7 +865,7 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
             capture_end_sample = pre_end_sample_;
         }
 
-        if ((idle || wake_during_reply) && stock_cfg && (alarm_ringing || now_ms >= wake_suppress_until_ms_.load())) {
+        if (!factory && (idle || wake_during_reply) && stock_cfg && (alarm_ringing || now_ms >= wake_suppress_until_ms_.load())) {
             const size_t active = stock_phrase_index(c);
             bool health_changed = false;
             bool fallback_now = false;
@@ -920,7 +953,9 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
             c.wake_word_enabled && cb_.is_music_playing && cb_.is_music_playing();
         // Quick name-free "Стоп" / "Хватит" / "Замолчи" while an alarm or timer rings.
         const bool alert_stop_listen = idle && alarm_ringing && (c.wake_word_enabled || c.quick_music_commands);
-        if (alert_stop_listen || (music && c.quick_music_commands) || command_listening || (command_barge && wake_during_reply) ||
+        if (factory) {
+            wake_word_.set_paused(true);
+        } else if (alert_stop_listen || (music && c.quick_music_commands) || command_listening || (command_barge && wake_during_reply) ||
             ((idle || wake_during_reply) &&
              (!stock_active ? (c.wake_word_enabled || (idle && c.quick_commands)) : (idle && c.quick_commands)))) {
             wake_word_.set_paused(false);
@@ -1069,6 +1104,107 @@ void AssistantManager::feed_audio_16k(const int16_t* samples, size_t count, floa
     }
 }
 
+bool AssistantManager::use_factory_speech(const AssistantConfig& c) const {
+    return c.enabled && is_voice_mode(c.mode) && is_alisa_name(c.name) &&
+        !c.giga_ezh_enabled && !is_native_spotter_active(c) && last_vqe_input_.load() &&
+        factory_speech_.supports(c.wake_phrase == "yandex");
+}
+
+void AssistantManager::feed_factory_16k(const float* vqe, size_t count) {
+    if (!factory_speech_.ready() || !running_ || mic_muted_ || remote_turn_) return;
+    const auto epoch = quick_epoch_.load();
+    bool alt = false;
+    {
+        std::lock_guard<std::mutex> lk(cfg_mu_);
+        if (!cfg_.enabled || !is_voice_mode(cfg_.mode)) return;
+        alt = cfg_.wake_phrase == "yandex";
+        if (!use_factory_speech(cfg_) && (!cfg_.voice_commands_enabled() || session_abort_ ||
+            (!is_active() && !(cb_.is_playback_or_tail_active && cb_.is_playback_or_tail_active())))) return;
+    }
+    int16_t block[320];
+    while (count > 0) {
+        const size_t n = std::min<size_t>(count, 320);
+        for (size_t i = 0; i < n; ++i)
+            block[i] = static_cast<int16_t>(std::clamp(vqe[i], -32768.f, 32767.f));
+        factory_speech_.feed(block, n, epoch, false, alt);
+        count -= n;
+        vqe += n;
+    }
+}
+
+void AssistantManager::factory_command(FactorySpeech::Word word, uint64_t epoch) {
+    if (!running_ || mic_muted_ || remote_turn_ || epoch != quick_epoch_) return;
+    AssistantConfig c;
+    { std::lock_guard<std::mutex> lock(cfg_mu_); c = cfg_; }
+    if (!c.enabled || !is_voice_mode(c.mode)) return;
+    const auto st = state_.load();
+    const bool awake = st != AssistantState::Idle && st != AssistantState::Error;
+    const bool playback = cb_.is_playback_or_tail_active && cb_.is_playback_or_tail_active();
+    const bool reply = st == AssistantState::Speaking || st == AssistantState::Thinking || playback;
+    const bool named = awake && steady_now_ms() < named_reply_stop_until_ms_;
+    const bool alarm = cb_.is_alarm_ringing && cb_.is_alarm_ringing();
+    const bool initial = initial_wake_command_.load();
+    if (awake && session_abort_) return;
+    if (!alarm && steady_now_ms() < wake_suppress_until_ms_ &&
+        !allow_voice_reply_tail(!awake, playback, c.voice_commands_enabled(), session_abort_)) return;
+
+    using W = FactorySpeech;
+    if (!use_factory_speech(c)) {
+        // Preserve the lightweight stop path for custom names.
+        if (word == W::Stop || word == W::Enough) {
+            std::lock_guard<std::mutex> ctrl(session_ctrl_mu_);
+            handle_voice_stop(word == W::Stop, epoch);
+        }
+        return;
+    }
+    const bool playing = cb_.is_music_playing && cb_.is_music_playing();
+    const auto action = local_target(word, {awake, reply, initial, named, alarm, playing,
+        c.wake_word_enabled, c.voice_commands_enabled(), c.quick_music_commands});
+    if (action == LocalTarget::None) return;
+    if (action == LocalTarget::Wake || action == LocalTarget::Interrupt) {
+        const auto sid = action == LocalTarget::Interrupt ? session_seq_.load() : 0;
+        if (start_session_internal(TriggerSource::WakeWord, "", c.wake_phrase, sid)) {
+            ++stock_wake_detections_;
+            LOGI("FactorySpeech", "Local activation accepted (interrupt=%d)", sid != 0);
+        }
+        return;
+    }
+    std::lock_guard<std::mutex> ctrl(session_ctrl_mu_);
+    if (!running_ || mic_muted_ || remote_turn_ || epoch != quick_epoch_ || (awake && session_abort_)) return;
+    if (action == LocalTarget::EndReply) {
+        handle_voice_stop(word == W::Stop, epoch);
+        return;
+    }
+    if (action == LocalTarget::Alarm) {
+        if (cb_.quick_command && cb_.is_alarm_ringing && cb_.is_alarm_ringing())
+            cb_.quick_command({QuickCommand::AlarmStop, 0, {}});
+        return;
+    }
+    // A standalone spoken adjustment during a reply leaves its socket and
+    // audio intact. A command in a fresh listening turn is consumed locally.
+    if (action == LocalTarget::EndDialog || (awake && (initial || (!reply && !named)))) {
+        std::lock_guard<std::mutex> playback_lock(playback_mu_);
+        stop_session("factory_command");
+        if (action == LocalTarget::EndDialog) return;
+    }
+    if (action == LocalTarget::Volume) {
+        if (cb_.adjust_voice_volume) cb_.adjust_voice_volume(word == W::Louder);
+        LOGI("FactorySpeech", "Local volume step (%s)", word == W::Louder ? "up" : "down");
+        return;
+    }
+    // Defer potentially blocking player calls to the existing music worker.
+    const QuickCommand cmd = word == W::Next ? QuickCommand::Next :
+        word == W::Previous ? QuickCommand::Previous :
+        word == W::Pause ? QuickCommand::Pause : QuickCommand::Stop;
+    {
+        std::lock_guard<std::mutex> lock(quick_pcm_mu_);
+        quick_music_pending_ = cmd;
+        quick_music_epoch_ = quick_epoch_.load();
+        quick_from_factory_ = true;
+    }
+    quick_pcm_cv_.notify_one();
+}
+
 void AssistantManager::feed_playback_16k(const int16_t* samples, size_t count) {
     if (!samples || count == 0) return;
     {
@@ -1082,7 +1218,14 @@ void AssistantManager::feed_playback_16k(const int16_t* samples, size_t count) {
         followup_onset_.clear();
     }
     if (running_ && !mic_muted_ && !remote_turn_ && !session_abort_) {
-        wake_word_.feed_playback_16k(samples, count);
+        bool alternate, factory;
+        {
+            std::lock_guard<std::mutex> lk(cfg_mu_);
+            alternate = cfg_.wake_phrase == "yandex";
+            factory = use_factory_speech(cfg_);
+        }
+        factory_speech_.feed(samples, count, quick_epoch_.load(), true, alternate);
+        if (!factory) wake_word_.feed_playback_16k(samples, count);
     }
 }
 
@@ -1223,6 +1366,12 @@ void AssistantManager::handle_voice_stop(bool bare_stop, uint64_t expected_epoch
     const bool reply_tail = allow_voice_reply_tail(idle, playback, c.voice_commands_enabled(), session_abort_.load());
     const bool alarm_ringing_now = cb_.is_alarm_ringing && cb_.is_alarm_ringing();
     if (steady_now_ms() < wake_suppress_until_ms_.load() && !reply_tail && !alarm_ringing_now) return;
+    const bool fast = expected_epoch != UINT64_MAX;
+    const bool named_followup = !idle && steady_now_ms() < named_reply_stop_until_ms_.load();
+    if (fast && (remote_turn_ || alarm_ringing_now || expected_epoch != quick_epoch_.load() ||
+                 !allow_reply_stop(c.voice_commands_enabled(), last_vqe_input_.load(),
+                                   initial_wake_command_.load(), session_abort_.load(),
+                                   reply_pending || playback, named_followup))) return;
     if (idle && alarm_ringing_now && cb_.quick_command) {
         LOGI("Assistant", "Voice quick-stop target: alarm/timer");
         wake_suppress_until_ms_.store(steady_now_ms() + 800);
@@ -1232,12 +1381,23 @@ void AssistantManager::handle_voice_stop(bool bare_stop, uint64_t expected_epoch
     const bool initial = initial_wake_command_.load();
     const auto target = voice_stop_target(reply_pending, playback, is_active(),
         c.voice_commands_enabled(), c.quick_commands, bare_stop,
-        steady_now_ms() < named_reply_stop_until_ms_.load(), initial,
+        named_followup, initial,
         initial && bare_stop && cb_.is_music_playing && cb_.is_music_playing());
     if (target == VoiceStopTarget::Ignore) return;
     // Cancel cloud processing as well as local audio, including a follow-up
     // window. One recognized stop has exactly one target.
-    stop_session(target == VoiceStopTarget::Assistant ? "voice_stop_reply" : "voice_stop_music");
+    if (fast && target != VoiceStopTarget::Assistant) return;
+    {
+        // ModelAudio checks session_abort_ under this same lock. Never let
+        // a packet already in flight refill the queue after the stop.
+        std::lock_guard<std::mutex> playback_lock(playback_mu_);
+        stop_session(target == VoiceStopTarget::Assistant ? "voice_stop_reply" : "voice_stop_music");
+    }
+    if (fast) {
+        // Discard the same utterance still waiting in the wake decoder.
+        wake_word_.set_paused(true);
+        LOGI("FactorySpeech", "Reply cancelled locally (%s)", bare_stop ? "stop" : "enough");
+    }
     wake_suppress_until_ms_.store(steady_now_ms() + 800);
     if (target == VoiceStopTarget::Assistant) {
         LOGI("Assistant", "Voice stop target: assistant (music unchanged)");
@@ -4842,14 +5002,21 @@ void AssistantManager::run_turn(uint64_t sid, TriggerSource src, std::string ini
                 if (src != TriggerSource::Remote && !remote_turn_.load()) {
                     const int64_t now_ms = steady_now_ms();
                     const int64_t activity_ms = last_voice_ms_.load();
-                    if (should_send_audio_stream_end(audio_sent_since_end,
+                    const bool local_vad = openai && use_factory_speech(cfg_snap) &&
+                        cfg_snap.openai_turn_mode != "server_vad";
+                    const bool finish_locally = local_vad && audio_sent_since_end &&
+                        state_.load() == AssistantState::Listening && !speaking_now &&
+                        !factory_speech_.talking() && activity_ms > last_audio_end_ms &&
+                        activity_ms > model_audio_ms && now_ms - activity_ms >= 80 &&
+                        (!proto || proto->appended_ms() >= 200);
+                    if (finish_locally || (!local_vad && should_send_audio_stream_end(audio_sent_since_end,
                                                      state_.load() == AssistantState::Listening,
                                                      speaking_now,
                                                      activity_ms,
                                                      last_audio_end_ms,
                                                      model_audio_ms,
                                                      now_ms,
-                                                     cfg_snap.vad_silence_ms, !openai)) {
+                                                     cfg_snap.vad_silence_ms, !openai))) {
                         const bool speech_evidence = !openai || uncommitted_speech_.load();
                         bool end_committed = false;
                         if (!speech_evidence) {
@@ -5352,6 +5519,12 @@ json::Value AssistantManager::get_status_json() {
     }
 
     Value ww = wake_word_.get_status_json();
+    ww["replyStopReady"] = Value::make_bool(factory_speech_.ready());
+    ww["replyStopFrames"] = Value::make_int(static_cast<int64_t>(factory_speech_.frames()));
+    ww["replyStopPeak"] = Value::make_int(factory_speech_.peak(FactorySpeech::Stop));
+    ww["replyEnoughPeak"] = Value::make_int(factory_speech_.peak(FactorySpeech::Enough));
+    ww["replyStopHits"] = Value::make_int(static_cast<int64_t>(factory_speech_.hits()));
+    ww["replyStopEchoes"] = Value::make_int(static_cast<int64_t>(factory_speech_.echoes()));
     obj["preservedFollowUps"] = Value::make_int(static_cast<int64_t>(preserved_followups_.load()));
     obj["lastFollowUpPrefixMs"] = Value::make_int(last_followup_prefix_ms_.load());
     ww["recoveredDetections"] = Value::make_int(static_cast<int64_t>(recovered_wakes_.load()));
@@ -5380,6 +5553,33 @@ json::Value AssistantManager::get_status_json() {
             phrases.push(Value::make_str(active_phrase));
             ww["phrases"] = std::move(phrases);
         }
+    }
+    const bool factory = use_factory_speech(c);
+    if (factory) {
+        const bool alt = c.wake_phrase == "yandex";
+        const char* phrase = alt ? "яндекс" : "алиса";
+        auto names = Value::make_arr();
+        if (factory_speech_.supports(false)) names.push(Value::make_str("алиса"));
+        if (factory_speech_.supports(true)) names.push(Value::make_str("яндекс"));
+        ww["availablePhrases"] = std::move(names);
+        auto active = Value::make_arr();
+        active.push(Value::make_str(phrase));
+        ww["phrases"] = std::move(active);
+        ww["phrase"] = Value::make_str(phrase);
+        ww["engine"] = Value::make_str("stock");
+        ww["source"] = Value::make_str("ServicesIosdk");
+        ww["status"] = Value::make_str("stock_listening");
+        ww["ready"] = Value::make_bool(true);
+        ww["stockFallback"] = Value::make_bool(false);
+        ww["paused"] = Value::make_bool(mic_muted_ || remote_turn_ || !c.wake_word_enabled);
+        ww["detections"] = Value::make_int(static_cast<int64_t>(stock_wake_detections_.load()));
+        ww["effectiveThreshold"] = Value::make_num(alt ? .93 : .44);
+        ww["vadSpeech"] = Value::make_bool(factory_speech_.talking());
+        ww["vadStarts"] = Value::make_int(static_cast<int64_t>(factory_speech_.starts()));
+        ww["vadEnds"] = Value::make_int(static_cast<int64_t>(factory_speech_.ends()));
+        ww["ignoredPlayback"] = Value::make_int(static_cast<int64_t>(factory_speech_.echoes()));
+        ww["queueOverflows"] = Value::make_int(static_cast<int64_t>(factory_speech_.drops()));
+        ww["lastAudioLagMs"] = Value::make_int(factory_speech_.lag_ms());
     }
     obj["wakeWord"] = std::move(ww);
 

@@ -759,6 +759,8 @@ void AudioEngine::process_frame(const int16_t* interleaved, size_t frames, int c
         return;
     }
     const size_t n16 = f16_batch_buf_.size();
+    if (factory_speech_cb_ && n16 && vqe_input && !cfg_copy.mic_muted && !cap_warmup_frames_ && !blocked())
+        factory_speech_cb_(f16_batch_buf_.data(), n16);
     // Keep synchronous hardware loopback reference continuously engaged whenever available
     // so AEC3 never resets twice at the start/end of every TTS turn.
     const bool sync_ref = use_aec && ref16_batch_buf_.size() == n16;

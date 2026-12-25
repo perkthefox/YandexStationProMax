@@ -90,6 +90,7 @@ if(ANDROID OR OPENSTATION_PLATFORM_MIDI)
         src/assistant/dictation_manager.cpp
         src/assistant/timer_manager.cpp
         src/assistant/assistant_manager.cpp
+        src/assistant/factory_speech.cpp
         src/wyoming/wyoming_server.cpp
         src/pulsar/pulsar_lan.cpp
         src/pulsar/pulsar_wake.cpp
@@ -233,6 +234,14 @@ if(ANDROID OR OPENSTATION_PLATFORM_MIDI)
     )
 
     if(ANDROID)
+    # Manual replay with the device's installed Max command model.
+    add_executable(reply_stop_probe EXCLUDE_FROM_ALL
+        tests/reply_stop_probe.cpp
+        src/assistant/factory_speech.cpp
+    )
+    target_include_directories(reply_stop_probe PRIVATE src third_party/mbedtls/include)
+    target_link_libraries(reply_stop_probe PRIVATE mbedcrypto log m)
+
     add_executable(openstation_bootlogod
         bootlogod/bootlogod.cpp
     )
@@ -288,6 +297,7 @@ if(OPENSTATION_BUILD_TESTS)
         volume_command_test
         conversation_context_test
         wake_interrupt_policy_test
+        factory_policy_test
         wake_recovery_test
         music_speech_gate_test
         music_router_test

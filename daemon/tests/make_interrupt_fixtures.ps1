@@ -15,6 +15,13 @@ $phrases = @(
     @{id='stop'; text='Стоп.'},
     @{id='quiet'; text='Замолчи.'},
     @{id='enough'; text='Хватит.'}
+    @{id='louder'; text='Громче.'}
+    @{id='quieter'; text='Тише.'}
+    @{id='next'; text='Дальше.'}
+    @{id='prev'; text='Назад.'}
+    @{id='pause'; text='Пауза.'}
+    @{id='other'; text='Яндекс.'}
+    @{id='background'; text='Утром на улицах города появилось много людей. Солнце светило, и дул лёгкий ветер.'}
 )
 try {
     foreach ($phrase in $phrases) {

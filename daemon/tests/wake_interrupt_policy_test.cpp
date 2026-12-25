@@ -44,6 +44,15 @@ int main() {
     assert(!cooldown.accept("стоп", 10550));
     assert(cooldown.accept("джарвис", 11500));
 
+    // A compact stop hit belongs only to a cleaned reply or its named continuation.
+    assert(allow_reply_stop(true, true, false, false, true, false));
+    assert(allow_reply_stop(true, true, false, false, false, true));
+    assert(!allow_reply_stop(true, true, false, false, false, false)); // idle or music
+    assert(!allow_reply_stop(true, true, true, false, true, false));   // wake chime
+    assert(!allow_reply_stop(false, true, false, false, true, false)); // interruptions off
+    assert(!allow_reply_stop(true, false, false, false, true, false)); // raw microphone
+    assert(!allow_reply_stop(true, true, false, true, true, true));    // stale reply
+
     // Own speech is rejected nearby, but its name must not block a whole long reply.
     WakePlaybackKeywords reference;
     reference.record("алиса", 20000);

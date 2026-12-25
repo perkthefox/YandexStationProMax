@@ -5426,6 +5426,14 @@ int main(int argc, char** argv) {
              action.c_str(),music::field(result,"handled").as_bool(),music::str(result,"service").c_str(),music::success(result));
         return result;
     };
+    acb.adjust_voice_volume = [&](bool up) {
+        int step;
+        {
+            std::lock_guard<std::mutex> lk(cfg_mu);
+            step = std::clamp(cfg.assistant.voice_volume_step, 1, 30);
+        }
+        step_android_volume_pct(up ? step : -step, true);
+    };
     acb.quick_command = [&](const QuickAction& action) {
         const auto command = action.command;
         if (command == QuickCommand::None) return;
@@ -9136,6 +9144,9 @@ fi
     pulsar_wake.configure(start_cfg);
     audio.set_native_wake_callback([&] {
         if (!dictation.capturing() && !pulsar_wake.on_native()) native_wake.post();
+    });
+    audio.set_factory_speech_sink([&](const float* pcm, size_t count) {
+        if (!dictation.capturing()) assistant.feed_factory_16k(pcm, count);
     });
     audio.set_native_spotter_status_callback([&](bool ready) {
         pulsar_wake.set_native_ready(ready);

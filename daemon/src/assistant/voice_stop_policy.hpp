@@ -4,6 +4,14 @@ namespace openstation {
 
 enum class VoiceStopTarget { Ignore, Assistant, Music };
 
+// Only admit local speech over a reply. The wake chime can have a playback
+// reference too. After a name interruption keep the whole "name, stop"
+// utterance even if the speaker went quiet halfway through the second word.
+inline bool allow_reply_stop(bool enabled, bool vqe, bool initial_wake, bool cancelled,
+                             bool reply_or_playback, bool named_followup) {
+    return enabled && vqe && !initial_wake && !cancelled && (reply_or_playback || named_followup);
+}
+
 // Preparing an answer and its audible tail belong to the same reply.
 // An open follow-up listening window alone must not swallow a music stop.
 inline VoiceStopTarget voice_stop_target(bool reply_pending, bool voice_playback,

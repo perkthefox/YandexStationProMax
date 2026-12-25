@@ -1,4 +1,5 @@
 #include "assistant/giga_ezh_spotter.hpp"
+#include "assistant/fft512.hpp"
 
 #include "utils/logger.hpp"
 
@@ -6,7 +7,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <complex>
 #include <cstring>
 #include <dlfcn.h>
 #include <random>
@@ -67,53 +67,6 @@ inline std::vector<float> linspace_f(float start, float end, int num) {
     return out;
 }
 
-// Iterative Cooley-Tukey radix-2 FFT for N = 512.
-struct Radix2Fft512 {
-    std::array<uint16_t, 512> bitrev{};
-    std::array<std::complex<float>, 256> twiddles{};
-
-    Radix2Fft512() {
-        for (int i = 0; i < 512; ++i) {
-            uint16_t x = static_cast<uint16_t>(i);
-            uint16_t r = 0;
-            for (int b = 0; b < 9; ++b) {
-                r = static_cast<uint16_t>((r << 1) | (x & 1));
-                x >>= 1;
-            }
-            bitrev[static_cast<size_t>(i)] = r;
-        }
-        for (int k = 0; k < 256; ++k) {
-            const double ang = -2.0 * kPi * static_cast<double>(k) / 512.0;
-            twiddles[static_cast<size_t>(k)] = {static_cast<float>(std::cos(ang)),
-                                                static_cast<float>(std::sin(ang))};
-        }
-    }
-
-    void magnitude(const float* in_320, float* out_257) const {
-        std::array<std::complex<float>, 512> buf{};
-        for (int i = 0; i < 320; ++i) {
-            buf[bitrev[static_cast<size_t>(i)]] = {in_320[i], 0.0f};
-        }
-        for (int len = 2; len <= 512; len <<= 1) {
-            const int half = len >> 1;
-            const int step = 512 / len;
-            for (int start = 0; start < 512; start += len) {
-                for (int k = 0; k < half; ++k) {
-                    const auto u = buf[static_cast<size_t>(start + k)];
-                    const auto v = buf[static_cast<size_t>(start + k + half)] * twiddles[static_cast<size_t>(k * step)];
-                    buf[static_cast<size_t>(start + k)] = u + v;
-                    buf[static_cast<size_t>(start + k + half)] = u - v;
-                }
-            }
-        }
-        for (int k = 0; k < 257; ++k) {
-            const float re = buf[static_cast<size_t>(k)].real();
-            const float im = buf[static_cast<size_t>(k)].imag();
-            out_257[k] = std::sqrt(re * re + im * im);
-        }
-    }
-};
-
 struct MelExtractor {
     std::vector<float> dither;
     std::array<float, GigaEzhSpotter::kFrameSamples> window{};
@@ -170,7 +123,7 @@ struct MelExtractor {
         }
 
         std::array<float, GigaEzhSpotter::kNumBins> mag{};
-        fft.magnitude(f.data(), mag.data());
+        fft.magnitude<GigaEzhSpotter::kFrameSamples>(f.data(), mag.data());
 
         for (int j = 0; j < GigaEzhSpotter::kNumMels; ++j) {
             float acc = 0.0f;

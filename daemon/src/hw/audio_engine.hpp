@@ -146,6 +146,9 @@ public:
     void stop();
 
     void update_config(const AudioConfig& cfg);
+    // Configure before start. Local commands use the vendor-cleaned signal
+    // before the additional software echo/noise suppression and gain stages.
+    void set_factory_speech_sink(std::function<void(const float*, size_t)> cb) { factory_speech_cb_ = std::move(cb); }
     void set_native_wake_callback(std::function<void()> cb) { native_wake_cb_ = std::move(cb); }
     void set_native_spotter_status_callback(std::function<void(bool)> cb) { native_spotter_status_cb_ = std::move(cb); }
     bool stock_spotter_ready() const { return stock_spotter_ready_.load(); }
@@ -257,6 +260,7 @@ private:
     mutable std::mutex cfg_mu_;
 
     Pcm16kCallback pcm_cb_;
+    std::function<void(const float*, size_t)> factory_speech_cb_;
     SpectrumCallback spec_cb_;
     InputRetryAllowedCallback input_retry_allowed_;
     HalRecoverCallback hal_recover_cb_;

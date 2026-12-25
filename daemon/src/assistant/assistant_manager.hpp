@@ -2,6 +2,7 @@
 
 #include "assistant/gemini_key_pool.hpp"
 #include "assistant/wake_word.hpp"
+#include "assistant/factory_speech.hpp"
 #include "assistant/conversation_input.hpp"
 #include "assistant/local_commands.hpp"
 #include "assistant/quick_commands.hpp"
@@ -41,6 +42,7 @@ struct AssistantCallbacks {
     std::function<void(const int16_t* samples, size_t frames, int rate, int channels, uint32_t hold_id)> play_pcm;
     std::function<void()> clear_playback;
     std::function<void(const QuickAction&)> quick_command;
+    std::function<void(bool)> adjust_voice_volume;
     std::function<std::string(const local_voice::Intent&)> local_command;
     std::function<std::string(const std::string&)> match_manual_scene;
     std::function<bool(uint64_t, const std::string&, bool)> speak_local;
@@ -127,6 +129,7 @@ public:
     void feed_audio_16k(const int16_t* samples, size_t count, float rms, float noise_rms, bool vqe_input = false,
                         float raw_rms = -1.0f, float raw_noise = 0.0f, bool echo_aligned = false);
 
+    void feed_factory_16k(const float* vqe, size_t count);
     void feed_playback_16k(const int16_t* samples, size_t count);
     bool trigger_session(const std::string& reason = "manual");
     bool trigger_wake_session(const std::string& keyword = "stock");
@@ -244,7 +247,7 @@ private:
     std::string build_session_prompt(const AssistantConfig& c, SessionStyle style) const;
     json::Value build_setup_json(const AssistantConfig& c, bool announcement = false, bool manual_activity = false,
                                  SessionStyle style = SessionStyle::Normal) const;
-    static WakeWordSettings to_ww_settings(const AssistantConfig& c, int mic_sensitivity, bool stock_active, bool wyoming_local_kws = false);
+    WakeWordSettings to_ww_settings(const AssistantConfig& c, int mic_sensitivity, bool stock_active, bool wyoming_local_kws = false);
     bool is_native_spotter_active(const AssistantConfig& c) const;
     bool is_stock_wake_active(const AssistantConfig& c) const;
     std::atomic<bool> native_spotter_ready_{false};
@@ -254,6 +257,11 @@ private:
     mutable std::mutex cfg_mu_;
     AssistantCallbacks cb_;
     WakeWordEngine wake_word_;
+    FactorySpeech factory_speech_;
+    std::atomic<bool> legacy_deferred_{false};
+    bool use_factory_speech(const AssistantConfig& c) const;
+    void factory_command(FactorySpeech::Word word, uint64_t epoch);
+    bool quick_from_factory_ = false;
 
     // Asynchronous music stop worker triggered by Sherpa KWS stop keywords (no Vosk).
     std::mutex quick_worker_mu_;
