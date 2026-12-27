@@ -8,6 +8,19 @@ using namespace openstation;
 using namespace openstation::music;
 int main(){
  using C=ShortMusicCommand;using K=live::LiveEvent::Kind;
+ {
+    live::LiveEvent final;
+    final.kind = K::UserTextDelta;
+    final.user_text_final = true;
+    final.user_text_is_late = true;
+    const std::string create = R"({"type":"response.create","event_id":"test"})";
+    assert(CommandTranscriptGate::before_create({final}, {create}));
+    assert(!CommandTranscriptGate::before_create({final}, {R"({"type":"response.cancel"})"}));
+    assert(!CommandTranscriptGate::before_create({final}, {R"({"type":"conversation.item.delete"})", create}));
+    assert(!CommandTranscriptGate::before_create({final,final}, {create}));
+    final.user_text_final = false;
+    assert(!CommandTranscriptGate::before_create({final}, {create}));
+ }
  for(const auto& text:{"дальше","Алиса, дальше!","алиса дальше","следующая","Алиса, следующее","Алиса, следующая песня","следующий трек"})assert(short_music_command(text,"алиса")==C::Next);
  for(const auto& text:{"предыдущая","Алиса, предыдущий трек","включи предыдущую песню"})assert(short_music_command(text,"алиса")==C::Prev);
  assert(short_music_command("Джарвис пауза","джарвис")==C::Pause);

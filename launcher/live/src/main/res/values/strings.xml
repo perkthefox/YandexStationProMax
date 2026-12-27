@@ -1,0 +1,57 @@
+<resources>
+    <style name="LiveTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#10141C</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:colorAccent">#91D4FF</item>
+    </style>
+    <string name="app_name">GPT Live</string>
+    <string name="sign_in">Войти</string>
+    <string name="close">Закрыть</string>
+    <string name="cancel">Отменить</string>
+    <string name="retry">Повторить</string>
+    <string name="check_voice">Проверить голос</string>
+    <string name="check_title">Проверяю вход…</string>
+    <string name="check_text">Подождите несколько секунд.</string>
+    <string name="welcome_title">Вход в ChatGPT</string>
+    <string name="welcome_text">Войдите в свой аккаунт, чтобы попробовать новый голосовой режим на этой колонке.</string>
+    <string name="starting_title">Получаю код…</string>
+    <string name="starting_text">Приготовьте телефон для подтверждения входа.</string>
+    <string name="code_title">Подтвердите вход</string>
+    <string name="code_text">Отсканируйте QR-код телефоном или откройте страницу в браузере.</string>
+    <string name="code_label">Введите одноразовый код на этой странице</string>
+    <string name="signed_in">GPT Live  ·  Вход выполнен</string>
+    <string name="trial_status">GPT Live  ·  Проба на один вопрос  ·  %1$d с</string>
+    <string name="realtime_title">Выбран Realtime</string>
+    <string name="live_title">Выбран GPT Live</string>
+    <string name="ready_text">Попробуйте Live на одном вопросе. У вас будет минута. В пробном режиме Live не управляет устройствами.</string>
+    <string name="live_text">Позовите ассистента по имени и задайте вопрос или дайте короткую команду. Пульт работает как прежде.</string>
+    <string name="requirements">Для Live в веб-панели включите вызов по имени, выберите «ChatGPT по подписке (OAuth)» и перебивание «По командам».</string>
+    <string name="choose_live">Выбрать GPT Live</string>
+    <string name="use_realtime">Вернуть Realtime</string>
+    <string name="confirm_title">Выбрать GPT Live?</string>
+    <string name="confirm_text">Live сможет выполнить одну короткую команду за раз, например включить свет. Часть команд пока недоступна.</string>
+    <string name="use_live">Сделать основным</string>
+    <string name="back">Назад</string>
+    <string name="saving_title">Сохраняю выбор…</string>
+    <string name="switch_failed_title">Выбор не сохранён</string>
+    <string name="switch_failed_text">Проверьте текущий режим и попробуйте ещё раз.</string>
+    <string name="recover_text">Выбран GPT Live. Вход не подтверждён. Вы можете вернуть Realtime прямо сейчас.</string>
+    <string name="restored_text">Выбор GPT Live отменён. Чтобы снова выбрать его, войдите в ChatGPT.</string>
+    <string name="request_title">Готовлю проверку…</string>
+    <string name="connecting_title">Ожидаю подключения…</string>
+    <string name="connecting_text">Уже можно позвать ассистента по имени и задать вопрос. В пробном режиме Live не управляет устройствами.</string>
+    <string name="slow_title">Проба GPT Live</string>
+    <string name="slow_text">Соединение пока не подтверждено. Можно задать вопрос по имени без пульта. Live не выполнит команды.</string>
+    <string name="cancel_title">Отменяю проверку…</string>
+    <string name="armed_title">Соединение готово</string>
+    <string name="armed_text">Позовите ассистента по имени и задайте вопрос. Live не выполнит команды. Основной режим сохранится.</string>
+    <string name="trial_hint">«Закрыть» оставит пробу активной до конца отсчёта. «Отменить» завершит ожидание вопроса.</string>
+    <string name="failed_title">Не удалось войти</string>
+    <string name="failed_text">Проверьте подключение к интернету и попробуйте войти снова.</string>
+    <string name="check_failed_title">Не удалось проверить вход</string>
+    <string name="check_failed_text">Проверьте, что голосовой модуль установлен и доступен на колонке.</string>
+    <string name="request_failed_title">Проверка недоступна</string>
+    <string name="request_failed_text">Не удалось сохранить заявку. Попробуйте ещё раз.</string>
+    <string name="cancel_failed_text">Не удалось отменить проверку. Заявка действует не дольше минуты.</string>
+</resources>

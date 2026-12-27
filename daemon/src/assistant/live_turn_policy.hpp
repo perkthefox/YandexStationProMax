@@ -208,6 +208,11 @@ struct EchoTracker {
         for (size_t i = 0; i < ref_count; ++i) peak = std::max(peak, ref_rms[i]);
         return peak;
     }
+    // The logical reply guard can outlast the acoustic tail. Do not apply a
+    // loud-render veto to a new phrase when the output callback has stopped.
+    float fresh_reference_peak() const {
+        return frames_since_active <= kTailFrames ? reference_peak() : 0.0f;
+    }
     // Quietest active (>= kRefActiveRms) reference frame in the 300 ms window.
     float reference_min_active(float fallback) const {
         float mn = fallback;
@@ -223,6 +228,10 @@ struct EchoTracker {
 
 private:
     void push(float v) {
+        // AAudio can keep the stream open without posting silence here.
+        // Expire the old peak on resume, retaining the learned acoustic gain.
+        if (v >= kRefActiveRms && frames_since_active > static_cast<int>(kRefFrames))
+            ref_pos = ref_count = 0;
         ref_rms[ref_pos] = v;
         ref_pos = (ref_pos + 1) % kRefFrames;
         if (ref_count < kRefFrames) ++ref_count;

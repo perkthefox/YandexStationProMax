@@ -1,6 +1,7 @@
 #pragma once
 #include "assistant/assistant_voices.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -25,6 +26,18 @@ inline std::string alias(std::string name) {
         size_t i;
         while ((i = name.find(sep)) != std::string::npos) name.erase(i, 1);
     }
+    if (name == "байлампа" || name == "байлампу" || name == "байлампе" || name == "билампа" ||
+        name == "билампе" || name == "билампу" || name == "bylumpa" || name == "byлампа") return "bylampa";
+    if (name == "лампа" || name == "лампе" || name == "лампу") return "lampa";
+    if (name == "смарттуб" || name == "смарттюб" || name == "смарттубе" ||
+        name == "смарттюбе" || name == "smarttubenext" || name == "смарттюбнекст") return "smarttube";
+    if (name == "вквидео" || name == "вконтактевидео" || name == "вквидеотв" ||
+        name == "vkвидео" || name == "вкvideo") return "vkvideo";
+    if (name == "коди") return "kodi";
+    if (name == "влс" || name == "виэлси" || name == "vlcforandroid") return "vlc";
+    if (name == "плекс" || name == "плексе") return "plex";
+    if (name == "джеллифин" || name == "джеллифине") return "jellyfin";
+    if (name == "опенстейшн" || name == "старыйлаунчер") return "openstation";
     if (name == "кинопоиск" || name == "кинопоискhd" ||
         name == "яндекскинопоиск" || name == "кинопоиске" || name == "kinopoiskhd") return "kinopoisk";
     if (name == "ютуб" || name == "ютюб" || name == "ютубе" || name == "ютюбе") return "youtube";
@@ -37,20 +50,69 @@ inline std::string alias(std::string name) {
     return name;
 }
 
+inline std::string display_name(const std::string& pkg, const std::string& label = {}) {
+    if (pkg == "com.perkthefox.station.home") return "Главный экран";
+    if (pkg == "com.openstation.launcher") return "OpenStation";
+    if (pkg == "top.rootu.bylumpa") return "BYLAMPA";
+    if (!label.empty() && label != pkg) return label;
+    if (pkg == "org.smarttube.stable" || pkg == "com.liskovsoft.smarttubetv.beta" || pkg == "com.liskovsoft.smarttubetv") return "SmartTube";
+    if (pkg == "com.google.android.youtube.tv") return "YouTube";
+    if (pkg == "org.videolan.vlc") return "VLC";
+    if (pkg == "org.xbmc.kodi") return "Kodi";
+    if (pkg == "com.yandex.devices.appstore") return "Магазин приложений Яндекса";
+    return pkg;
+}
+
+inline bool current_target(const std::string& name) {
+    const auto q = normalize(name);
+    return name.empty() || q == "current" || q == "текущее" || q == "текущее приложение" ||
+           q == "здесь" || q == "на экране" || q == "текущий экран" || q == "открытое приложение";
+}
+
+inline bool sensitive_window(const std::string& window) {
+    const auto w = normalize(window);
+    if (w.empty() || w.find('/') == std::string::npos) return true;
+    for (const char* marker : {"permissioncontroller", "packageinstaller", "com.android.systemui/",
+        "com.android.settings/", "setupwizard", "com.openstation.ime/", "password", "passcode",
+        "accountpicker", "passport", "credential", "oauth", "authactivity", "signin", "login",
+        "payment", "paywall", "checkout", "billing", "pinentry", "lockscreen", "keyguard"})
+        if (w.find(marker) != std::string::npos) return true;
+    return false;
+}
+
+// Strip only well-defined wrappers. A movie title, negation, room or second
+// command must never collapse to a match for the first installed app.
+inline std::string app_query(std::string q) {
+    for (const auto* prefix : {"пожалуйста, ", "пожалуйста ", "открой ", "запусти ", "перейди в ",
+                               "в приложении ", "в приложение ", "приложение ", "в кинотеатре ", "в "}) {
+        if (q.rfind(prefix,0) == 0) q.erase(0,std::strlen(prefix));
+    }
+    for (const auto* suffix : {", пожалуйста", " пожалуйста", " на телевизоре", " на тв", " на станции"}) {
+        const auto n = std::strlen(suffix);
+        if (q.size() > n && q.compare(q.size()-n,n,suffix) == 0) q.resize(q.size()-n);
+    }
+    if (q.size() > 4 && q.rfind("«",0) == 0 && q.compare(q.size()-2,2,"»") == 0)
+        q = q.substr(2,q.size()-4);
+    return q;
+}
+
 inline int rank(const std::string& request, const std::string& pkg, const std::string& label) {
-    const auto q = normalize(request);
+    const auto q = app_query(normalize(request));
     if (q.empty()) return 0;
     if (q == normalize(pkg)) return 4;
-    if (q == normalize(label)) return 3;
+    const auto display = normalize(display_name(pkg,label));
+    if (q == display || q == normalize(label)) return 3;
     const auto id = alias(q);
     if (id.empty()) return 0;
-    const auto display = normalize(label);
     if (id == alias(display)) return 2;
+    if ((id == "lampa" && pkg == "top.rootu.bylumpa") ||
+        (id == "youtube" && alias(display) == "smarttube")) return 1;
     for (const std::string suffix : {" tv", " тв", " для android tv", " для тв"}) {
         if (display.size() > suffix.size() && display.compare(display.size()-suffix.size(),suffix.size(),suffix) == 0 &&
             alias(display.substr(0,display.size()-suffix.size())) == id) return 2;
     }
-    if (id.size() < 3) return 0;
+    if (id.size() < 3 || id == "android" || id == "com" || id == "org" || id == "яндекс" ||
+        id == "yandex" || id == "видео" || id == "кино" || id == "video" || id == "google") return 0;
     std::string path = "." + normalize(pkg) + ".";
     if (path.find("." + id + ".") != std::string::npos) return 1;
     return normalize(label).rfind(q + " ", 0) == 0 ? 1 : 0;
@@ -65,7 +127,7 @@ inline bool music_app(const std::string& raw) {
 }
 
 inline bool is_step(const std::string& s) {
-    return s == "open" || s == "search" || s == "play" || s == "inspect" || s == "key" || s == "type" || s == "select";
+    return s == "open" || s == "search" || s == "play" || s == "inspect" || s == "key" || s == "type" || s == "select" || s == "focus";
 }
 inline bool valid_key(const std::string& k) {
     return k == "up" || k == "down" || k == "left" || k == "right" ||
@@ -224,6 +286,10 @@ struct Item {
     std::string text, description;
     int x = -1, y = -1;
     bool focused = false, editor = false, enabled = false, search_field = false, protected_action = false;
+    std::string role;
+    std::array<int,4> bounds{};
+    bool interactive = false;
+    std::string video_token; // ephemeral Android view reference, never sent to the model
     // Expose the qualifiers used to choose between otherwise identical
     // titles. A generic text must not hide a trailer or a different year.
     const std::string* qualified_label() const {
@@ -266,6 +332,11 @@ struct Screen {
     std::vector<Item> items;
     bool secret = false;
     bool readable = false;
+    int64_t visible_widget_id = 0;
+    bool video_row = false;
+    std::string section;
+    int64_t revision = 0;
+    bool image_allowed = true;
     const Item* focused() const {
         const Item* found = nullptr;
         for (const auto& i : items) if (i.focused) {
@@ -294,7 +365,7 @@ struct Screen {
         for (const auto& i : items) {
             if (!i.matches(q) || !i.enabled || (i.editor && !(i.search_field && (q == "поиск" || q == "search"))))
                 continue;
-            if (i.blocked() || i.x < 0 || (found && (found->x != i.x || found->y != i.y))) return nullptr;
+            if (i.blocked() || (i.x<0 && !video_row) || (found && (video_row || found->x!=i.x || found->y!=i.y))) return nullptr;
             found = &i;
         }
         return found;
@@ -330,6 +401,7 @@ inline Screen read_screen(const std::string& xml, const std::string& pkg) {
                         card.description = std::move(child.description);
                         card.x = child.x;
                         card.y = child.y;
+                        card.bounds = child.bounds;
                         screen.items.pop_back();
                     }
                 }
@@ -365,6 +437,10 @@ inline Screen read_screen(const std::string& xml, const std::string& pkg) {
         i.editor = cls.find("EditText") != std::string::npos || cls.find("AutoComplete") != std::string::npos ||
                    attr(tag,"editable") == "true";
         i.enabled = !disabled && attr(tag,"enabled") == "true";
+        i.interactive = i.focused || attr(tag,"clickable")=="true" || attr(tag,"focusable")=="true" ||
+            std::any_of(stack.begin(),stack.end(),[](const Parent& parent){return parent.interactive;});
+        i.role = i.editor ? "field" : i.interactive ? "button" : "text";
+        if (i.editor && !i.text.empty()) screen.image_allowed=false;
         if (!i.editor && i.text.empty() && i.description.empty() &&
             (attr(tag,"clickable") == "true" || i.focused) &&
             (id == "search" || id == "search_button" || id == "btn_search" || id == "action_search" ||
@@ -376,10 +452,15 @@ inline Screen read_screen(const std::string& xml, const std::string& pkg) {
             id.find("otp") != std::string::npos || id.find("login") != std::string::npos ||
             id.find("card") != std::string::npos || id.find("phone") != std::string::npos ||
             id.find("pin") != std::string::npos || id.find("email") != std::string::npos);
-        if (attr(tag,"password") == "true" || sensitive_field ||
-            label.find("введите код") != std::string::npos || label.find("введите пароль") != std::string::npos ||
-            label.find("подтвердите оплату") != std::string::npos || label.find("enter pin") != std::string::npos ||
-            label.find("enter password") != std::string::npos) {
+        const auto private_prompt = [](const std::string& n) {
+            for (const auto* marker : {"введите код", "введите пароль", "код подтверждения", "код для входа",
+                "код из смс", "подтвердите оплату", "отсканируйте qr", "enter pin", "enter password",
+                "verification code", "one-time code", "scan the qr", "sign in with code"})
+                if (n.find(marker) != std::string::npos) return true;
+            return false;
+        };
+        if (attr(tag,"password") == "true" || sensitive_field || private_prompt(label) ||
+            private_prompt(desc) || id == "qr_code" || id == "qrcode" || id == "login_code") {
             screen.secret = true;
             screen.items.clear();
             return screen;
@@ -414,6 +495,7 @@ inline Screen read_screen(const std::string& xml, const std::string& pkg) {
             l >= 0 && t >= 0 && r > l && b > t && r <= 8192 && b <= 8192) {
             i.x = (l+r)/2;
             i.y = (t+b)/2;
+            i.bounds = {l,t,r,b};
         }
         screen.items.push_back(std::move(i));
     }

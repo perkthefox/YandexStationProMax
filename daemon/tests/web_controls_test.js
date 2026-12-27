@@ -1418,3 +1418,33 @@ test("agent orchestrator defaults to gemini-4-live + gemini-3.6-flash with 7 age
   assert.equal(lookup("оркестратор 3.6 flash")[0].id, "astAgentOrchestrator");
   assert.equal(lookup("ротация резервный ключ gemini")[0].id, "astGeminiFallbackKeys");
 });
+
+test("ChatGPT settings verify the selected voice model without accepting a fallback", async () => {
+  const code = fragment("app.js", "function buildAssistantTestBody(", "const WIZ_PROMPTS =");
+  const controls = {astOauthRealtimeModel:{value:"gpt-live-1.1-codex"}};
+  const ctx = {
+    $: id => controls[id],
+    state: {config:{assistant:{openaiOauthRealtimeModel:"gpt-realtime-1.5"}}},
+    setSpriteText: (el, icon, text) => Object.assign(el, {icon, text})
+  };
+  vm.runInNewContext(code, ctx);
+  const target = {classList:{contains: () => false}};
+  const body = ctx.buildAssistantTestBody("chatgpt_oauth", "ast");
+  assert.equal(body.probeVoiceModel, "gpt-live-1.1-codex");
+  assert.equal(ctx.buildAssistantTestBody("chatgpt_oauth", "wiz").probeVoiceModel, undefined);
+  for (const [model, realtime, expected] of [
+    ["gpt-realtime-1.5", true, false], [body.probeVoiceModel, false, false],
+    [undefined, true, false], [body.probeVoiceModel, true, true]
+  ]) {
+    ctx.api = async (path, method, data) => {
+      assert.equal(path, "/api/assistant/test");
+      assert.equal(method, "POST");
+      assert.equal(data.probeVoiceModel, body.probeVoiceModel);
+      return {ok:true, model, realtime, latencyMs:123};
+    };
+    const result = await ctx.runAssistantTest("chatgpt_oauth", body, target);
+    assert.equal(result.ok, expected);
+    assert.equal(target.icon, expected ? "check" : "cross");
+    if (expected) assert.ok(target.text.includes(model));
+  }
+});

@@ -95,6 +95,7 @@ ShellResult run_shell_with_timeout(const std::string& command, int timeout_sec, 
 std::string run_cmd_capture(const char* cmd);
 ApkInstallOutcome install_apk_file(const std::string& apk_path, const std::string& expected_pkg = {}, int timeout_sec = 210);
 bool ensure_openstation_ime_active(bool force_select = false, int wait_reg_sec = 8);
+void reconcile_yaos_keyboard();
 bool ensure_openstation_voice_recognizer_active();
 json::Value get_openstation_ime_status_json();
 void grant_post_install_app_permissions(const std::string& pkg_name, bool launch_home_if_launcher = false);

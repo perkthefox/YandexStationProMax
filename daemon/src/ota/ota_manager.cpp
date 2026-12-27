@@ -2403,10 +2403,14 @@ fi
         script += "      appops set com.openstation.launcher READ_EXTERNAL_STORAGE allow 2>/dev/null || true\n";
         script += "      appops set com.openstation.launcher WRITE_EXTERNAL_STORAGE allow 2>/dev/null || true\n";
         script += "      appops set com.openstation.launcher REQUEST_INSTALL_PACKAGES allow 2>/dev/null || true\n";
-        script += "      appops set com.openstation.launcher SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n";
+        script += "      [ -f /data/local/openstation/.restore_classic_overlay ] || appops set com.openstation.launcher SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n";
         script += "      settings put secure install_non_market_apps 1 2>/dev/null || true\n";
         script += "      settings put global install_non_market_apps 1 2>/dev/null || true\n";
-        script += "      cmd package set-home-activity com.openstation.launcher/.MainActivity 2>/dev/null || pm set-home-activity com.openstation.launcher/.MainActivity 2>/dev/null || true\n";
+        script += "      TV_HOME=com.openstation.launcher/.MainActivity\\n";
+        script += "      if [ -f /data/local/openstation/.station_home ] && pm path com.perkthefox.station.home | grep -q '^package:'; then\\n";
+        script += "        TV_HOME=com.perkthefox.station.home/com.openstation.launcher.StationHomeActivity\\n";
+        script += "      fi\\n";
+        script += "      cmd package set-home-activity $TV_HOME 2>/dev/null || pm set-home-activity $TV_HOME 2>/dev/null || true\\n";
         script += "      ;;\n";
         script += "    *)\n";
         script += "      if [ \"$LAUNCHER_STAGED_PENDING\" = 1 ]; then\n";
@@ -2466,7 +2470,7 @@ fi
         script += "  /system/bin/ime set com.openstation.ime/.OpenStationImeService 2>/dev/null || true\n";
     }
     if (need_launcher) {
-        script += "  am start -a android.intent.action.MAIN -c android.intent.category.HOME -n com.openstation.launcher/.MainActivity 2>/dev/null || true\n";
+        script += "  am start -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null || true\n";
     }
     script += "fi\n";
     script += "if [ \"$LAUNCH_OK\" = 1 ]; then\n";

@@ -21,6 +21,7 @@
 #include <linux/fb.h>
 #include <platform/device_profile.hpp>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -369,21 +370,33 @@ void FramebufferHw::stop() {
     if (worker_.joinable()) {
         worker_.join();
     }
+    std::lock_guard<std::mutex> output(output_mu_);
+    matrix_guard_.stop();
+    bool factory_display;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        factory_display = AudioConfig::alarm_output.android_active() ||
+                          native_display_.active(std::chrono::steady_clock::now());
+    }
     if (midi_mode_) {
         midi_leds_.clear();
         midi_leds_.close();
         fb4_present_.store(false);
     }
     if (fb4_.fd >= 0) {
-        std::fill(fb4_.buf.begin(), fb4_.buf.end(), 0);
-        fb4_.has_prev = false;
-        flush_fb(fb4_);
+        if (!factory_display) {
+            std::fill(fb4_.buf.begin(), fb4_.buf.end(), 0);
+            fb4_.has_prev = false;
+            flush_fb(fb4_);
+        }
         close_fb(fb4_);
     }
     if (fb5_.fd >= 0) {
-        std::fill(fb5_.buf.begin(), fb5_.buf.end(), 0);
-        fb5_.has_prev = false;
-        flush_fb(fb5_);
+        if (!factory_display && !native_clock_.active()) {
+            std::fill(fb5_.buf.begin(), fb5_.buf.end(), 0);
+            fb5_.has_prev = false;
+            flush_fb(fb5_);
+        }
         close_fb(fb5_);
     }
 }
@@ -416,6 +429,12 @@ void FramebufferHw::set_voice_state(VoiceVisualState st) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (voice_state_ != st) {
+            if (st != VoiceVisualState::Idle) {
+                // A passive track banner can otherwise hide a whole turn.
+                // Keep explicit task/notice and reply text intact.
+                if (scr_override_one_shot_) scr_text_until_ = {};
+                startup_until_ = bt_until_ = {};
+            }
             voice_state_ = st;
             voice_state_start_ = std::chrono::steady_clock::now();
             update_needs_spectrum_locked();
@@ -471,6 +490,7 @@ void FramebufferHw::set_music_playing(bool playing) {
         } else {
             if (music_playing_) {
                 music_playing_ = false;
+                if (scr_override_one_shot_) scr_text_until_ = {};
                 music_stop_grace_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
                 update_needs_spectrum_locked();
                 ++wake_seq_;
@@ -520,6 +540,9 @@ void FramebufferHw::trigger_music_track_banner(const std::string& title, uint8_t
             music_track_title_ = title;
             track_scroll_start_tp_ = now;
         }
+        if (!show_track_banner(sleep_mode_.load(), screen_cfg_.mode, voice_state_ != VoiceVisualState::Idle,
+                               AudioConfig::alarm_output.active(),
+                               !scr_override_one_shot_ && now < scr_text_until_)) return;
         // Keep an already-running one-shot scroll for the same track from jumping back to 0.
         if (scr_override_one_shot_ && scr_override_text_ == title && now < scr_text_until_) {
             return;
@@ -560,6 +583,10 @@ void FramebufferHw::set_sleep_mode(bool asleep) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (sleep_mode_.exchange(asleep) == asleep) return;
+        if (asleep) {
+            if (scr_override_one_shot_) scr_text_until_ = {};
+            startup_until_ = bt_until_ = {};
+        }
         ++wake_seq_;
     }
     cv_.notify_all();
@@ -601,8 +628,40 @@ void FramebufferHw::set_stock_volume_osd(bool enabled, int current_percent) {
 void FramebufferHw::trigger_volume_osd(int percent) {
     {
         std::lock_guard<std::mutex> lk(mu_);
+        native_display_.cancel();
         osd_volume_pct_ = std::clamp(percent, 0, 100);
         osd_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1900);
+        ++wake_seq_;
+    }
+    cv_.notify_all();
+}
+
+void FramebufferHw::yield_native_volume(int percent) {
+    if (platform::current_profile().kind != platform::DeviceKind::Max) {
+        trigger_volume_osd(percent);
+        return;
+    }
+    {
+        // Drain any in-flight regular frame before detaching the fast writer.
+        // No local arc, number or black "clear" frame is posted on a wheel turn.
+        std::lock_guard<std::mutex> output(output_mu_);
+        std::lock_guard<std::mutex> lk(mu_);
+        native_display_.begin(std::chrono::steady_clock::now(), matrix_guard_);
+        osd_volume_pct_ = std::clamp(percent, 0, 100);
+        osd_until_ = {};
+        native_clock_active_.store(false);
+        wants_native_clock_.store(false);
+        local_visualizer_.store(false);
+        ++wake_seq_;
+    }
+    cv_.notify_all();
+}
+
+void FramebufferHw::native_alarm_changed() {
+    // The alarm worker already published the stream bit. Wake even a static
+    // display without making the audio policy worker wait on a framebuffer.
+    {
+        std::lock_guard<std::mutex> lk(mu_);
         ++wake_seq_;
     }
     cv_.notify_all();
@@ -656,6 +715,7 @@ int FramebufferHw::trigger_screen_text(const std::string& text, uint8_t r, uint8
 void FramebufferHw::trigger_bluetooth_visual(const std::string& bt_state, int duration_ms) {
     {
         std::lock_guard<std::mutex> lk(mu_);
+        if (voice_state_ != VoiceVisualState::Idle || AudioConfig::alarm_output.android_active()) return;
         bt_visual_state_ = bt_state;
         bt_start_ = std::chrono::steady_clock::now();
         bt_until_ = bt_start_ + std::chrono::milliseconds(std::clamp(duration_ms, 800, 30000));
@@ -667,6 +727,8 @@ void FramebufferHw::trigger_bluetooth_visual(const std::string& bt_state, int du
 void FramebufferHw::trigger_startup_show(int duration_ms) {
     {
         std::lock_guard<std::mutex> lk(mu_);
+        if (sleep_mode_.load() || voice_state_ != VoiceVisualState::Idle ||
+            AudioConfig::alarm_output.android_active()) return;
         startup_start_ = std::chrono::steady_clock::now();
         startup_until_ = startup_start_ + std::chrono::milliseconds(std::clamp(duration_ms, 1500, 15000));
         ++wake_seq_;
@@ -870,12 +932,28 @@ bool FramebufferHw::open_fb_by_name(const char* preferred_name, const char* fall
     out.green_off = vinfo.green.offset;
     out.blue_off = vinfo.blue.offset;
     out.grayscale = vinfo.grayscale;
+    out.mapped_matrix_supported = std::strncmp(finfo.id,"YNDX LED screen",sizeof(finfo.id)) == 0 &&
+        finfo.smem_len >= NativeClockHandoff::Frame{}.size() && out.line_length == 75 &&
+        out.xres == 25 && out.yres == 16 && out.bpp == 24;
     out.has_prev = false;
     out.buf.assign(static_cast<size_t>(out.line_length) * out.yres, 0);
     return true;
 }
 
 void FramebufferHw::close_fb(FbDevice& dev) {
+    if (&dev == &fb5_) {
+        native_clock_ = {};
+        local_matrix_cache_ = {};
+        matrix_guard_.pause();
+        if (matrix_readback_) munmap(matrix_readback_, NativeClockHandoff::Frame{}.size());
+        matrix_readback_ = nullptr;
+        flushed_repairs_ = matrix_guard_.repairs();
+        map_attempted_ = false;
+        screen_bl_retry_after_ = {};
+        native_clock_active_.store(false);
+        wants_native_clock_.store(false);
+        local_visualizer_.store(false);
+    }
     if (dev.fd >= 0) {
         ::close(dev.fd);
         dev.fd = -1;
@@ -891,19 +969,45 @@ void FramebufferHw::close_fb(FbDevice& dev) {
     dev.blue_off = 16;
     dev.grayscale = 0;
     dev.pan_supported = false;
+    dev.mapped_matrix_supported = false;
     dev.has_prev = false;
     dev.buf.clear();
     dev.prev_buf.clear();
 }
 
-void FramebufferHw::flush_fb(FbDevice& dev) {
+void FramebufferHw::flush_fb(FbDevice& dev, bool verify_cache) {
     if (dev.fd < 0 || dev.buf.empty()) return;
+    bool repair = false;
     if (dev.has_prev && dev.prev_buf.size() == dev.buf.size() &&
         std::memcmp(dev.buf.data(), dev.prev_buf.data(), dev.buf.size()) == 0) {
-        return;
+        // prev_buf is the last frame *we* wrote. In particular, a constant
+        // spectrum can leave the factory's one-second clock tick visible
+        // indefinitely even though the render thread is still running.
+        if (!verify_cache || AudioConfig::alarm_output.android_active()) return;
+        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        bool clock_or_blank = false;
+        repair = local_matrix_cache_.needs_repair(now_ms, has_local_visualizer(), dev.buf,
+            [&](LocalMatrixCache::Frame& frame) {
+                screen_cache_reads_.fetch_add(1, std::memory_order_relaxed);
+                ssize_t n;
+                do {
+                    n = pread(dev.fd, frame.data(), frame.size(), 0);
+                } while (n < 0 && errno == EINTR);
+                if (n != static_cast<ssize_t>(frame.size())) return false;
+                clock_or_blank = MatrixGuard::is_clock(frame.data());
+                return true;
+            });
+        // A pread-only driver must follow the same rule as the mmap guard.
+        if (!repair || !clock_or_blank) return;
     }
     size_t total_written = 0;
     while (total_written < dev.buf.size()) {
+        // The stream flag may have changed halfway through an animation frame.
+        if (AudioConfig::alarm_output.android_active()) {
+            dev.has_prev = false;
+            return;
+        }
         ssize_t wr = pwrite(dev.fd,
                             dev.buf.data() + total_written,
                             dev.buf.size() - total_written,
@@ -934,12 +1038,15 @@ void FramebufferHw::flush_fb(FbDevice& dev) {
         dev.prev_buf = dev.buf;
         dev.has_prev = true;
         if (&dev == &fb5_) {
+            screen_frame_writes_.fetch_add(1, std::memory_order_relaxed);
+            if (repair) screen_cache_repairs_.fetch_add(1, std::memory_order_relaxed);
             last_fb5_ok_tp_ = std::chrono::steady_clock::now();
         }
     }
 }
 
 bool FramebufferHw::write_backlight(const std::string& bl_path, int value, int max_val) {
+    if (AudioConfig::alarm_output.android_active()) return false;
     std::string p = bl_path + "/brightness";
     int fd = open(p.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0) return false;
@@ -1401,6 +1508,17 @@ float rng_unit(uint32_t& s) {
 
 void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
     if (fb5_.fd < 0) return;
+    if (AudioConfig::alarm_output.android_active()) {
+        // Both the fast path and the regular SPI writer must yield for the
+        // entire Android alarm, including gaps between loop iterations.
+        matrix_guard_.pause();
+        fb5_.has_prev = false;
+        native_clock_ = {};
+        native_clock_active_.store(false);
+        wants_native_clock_.store(false);
+        local_visualizer_.store(false);
+        return;
+    }
 
     auto now = std::chrono::steady_clock::now();
     double dt_sec = (last_screen_render_t_ > 0.0) ? std::clamp(t_sec - last_screen_render_t_, 0.005, 0.12) : 0.033;
@@ -1498,7 +1616,9 @@ void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
             weather_cond = weather_cond_;
             weather_elapsed = std::chrono::duration<double>(now - weather_start_).count();
         }
-        if (now < scr_text_until_ && !scr_override_text_.empty()) {
+        if (now < scr_text_until_ && !scr_override_text_.empty() &&
+            (!scr_override_one_shot_ || show_track_banner(sleep_mode_.load(), cfg.mode,
+             vstate != VoiceVisualState::Idle, AudioConfig::alarm_output.active(), false))) {
             scr_override_active = true;
             scr_override_txt = scr_override_text_;
             scr_override_col = scr_override_color_;
@@ -1570,9 +1690,12 @@ void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
     scr_bl_smooth_ = smooth_backlight_step(scr_bl_smooth_, static_cast<float>(bl), static_cast<float>(dt_sec));
     int bl_out = std::clamp(static_cast<int>(std::lround(scr_bl_smooth_)), 0, max_bl);
     if (bl > 0 && bl_out < 1) bl_out = 1;
-    if ((last_fb5_bl_ < 0 || bl_out != last_fb5_bl_) &&
-        write_backlight(fb5_.bl_path, bl_out, max_bl)) {
-        last_fb5_bl_ = bl_out;
+    if ((last_fb5_bl_ < 0 || bl_out != last_fb5_bl_) && now >= screen_bl_retry_after_) {
+        if (write_backlight(fb5_.bl_path, bl_out, max_bl)) {
+            last_fb5_bl_ = bl_out;
+        } else {
+            screen_bl_retry_after_ = now + std::chrono::seconds(2);
+        }
     }
 
     uint32_t W = fb5_.xres;
@@ -1625,6 +1748,7 @@ void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
         scene_key = "mode:" + cfg.mode;
     }
 
+    local_visualizer_.store(scene_key.rfind("music:", 0) == 0 || scene_key.rfind("vis:", 0) == 0);
     if (scene_key.rfind("clock:", 0) != 0) {
         clock_last_minute_key_ = -1;  // re-entering the clock shows the current time, no stale flip
         clock_flip_from_.clear();
@@ -3681,8 +3805,9 @@ void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
             };
             const int dw = cs == "yandex1" ? 5 : (cs == "yandex2" || cs == "bold" ? 4 : 3);
             const int dh = cs == "yandex1" ? 9 : (cs == "yandex2" || cs == "bold" ? 7 : 5);
-            // The 5x9 stock sample uses adjacent digits and a three-column colon gap.
-            const int gap = dw == 5 ? 0 : 1;
+            // On the 25x16 Max panel the factory 5x9 digits start at columns
+            // 0, 6, 14 and 20. Keep these positions during local fallback too.
+            constexpr int gap = 1;
             const int total = 4 * dw + 2 * gap + 3;
             const int x0 = (static_cast<int>(W) - total) / 2;
             const int y0 = (static_cast<int>(H) - dh) / 2;
@@ -3697,7 +3822,7 @@ void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
             const int colon_x = x0 + 2 * dw + gap + 1;
             const int colon_y1 = dw == 5 ? 2 : (dw == 4 ? 2 : 1);
             const int colon_y2 = dw == 5 ? 6 : (dw == 4 ? 4 : 3);
-            Rgb cc = scale_rgb(col, 0.38f + 0.62f * colon_k);
+            Rgb cc = scale_rgb(col, static_sleep_digits(asleep, cs) ? 0.75f : 0.38f + 0.62f * colon_k);
             pset(colon_x, y0 + colon_y1, cc);
             pset(colon_x, y0 + colon_y2, cc);
         } else if (cs == "matrix" && W >= 19 && H >= 14) {
@@ -3962,7 +4087,56 @@ void FramebufferHw::render_screen(double t_sec, const LedScreenConfig& cfg) {
         }
     }
 
-    flush_fb(fb5_);
+    // Keep alerts, countdowns, manual dimming, sleep and night caps local.
+    // On the measured Max, the SPI screen has its own 0..200 backlight. Never
+    // delegate scaled pixels on revisions with an unverified backlight stub.
+    const bool shared_matrix = W == 25 && H == 16 && fb5_.bpp == 24 && fb5_.line_length == 75;
+    const bool may_defer = scene_key == "clock:yandex1" && !asleep && cfg.auto_brightness &&
+        bri_pct == 100 && nlim_scr == 100 && bl_out > 0 && last_fb5_bl_ == bl_out &&
+        max_bl == 200 && shared_matrix &&
+        col.r == 255 && col.g == 255 && col.b == 255;
+    if (may_defer) matrix_guard_.pause();
+    wants_native_clock_.store(may_defer);
+    const bool settled = alpha >= 1.0f && t_sec - clock_flip_start_t_ >= kClockFlipTotalSec;
+    const bool was_native = native_clock_.active();
+    const bool native = native_clock_.defer(may_defer, settled, t_sec, fb5_.buf, fb5_.prev_buf,
+        [&](NativeClockHandoff::Frame& frame) {
+            if (pread(fb5_.fd, frame.data(), frame.size(), 0) != static_cast<ssize_t>(frame.size()))
+                return false;
+            // Confirm the driver's brightness readback on handover, including
+            // when automatic dimming changes while the factory owns pixels.
+            if (was_native || NativeClockHandoff::matches(frame, fb5_.buf)) {
+                std::string brightness;
+                if (!read_trimmed_file(fb5_.bl_path + "/actual_brightness", brightness) ||
+                    brightness != std::to_string(bl_out)) return false;
+            }
+            return true;
+        });
+    native_clock_active_.store(native);
+    if (native != was_native) {
+        fb5_.has_prev = false;
+        LOGI("Framebuffer", "Matrix clock owner: %s", native ? "factory" : "local");
+    }
+    // The factory service requires write access even if its own clock is
+    // hidden. Mapping the panel lets us check the tiny shared buffer without
+    // the ~2 ms latency of a driver read. No mapping on the ring or HDMI.
+    if (fb5_.mapped_matrix_supported && !map_attempted_ && !may_defer && fb5_.fd >= 0) {
+        map_attempted_ = true;
+        constexpr auto bytes = NativeClockHandoff::Frame{}.size();
+        void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fb5_.fd, 0);
+        if (p != MAP_FAILED) matrix_readback_ = p;
+    }
+    const bool own = shared_matrix && !native && !may_defer;
+    const bool guarded = own && matrix_readback_ && matrix_guard_.publish(matrix_readback_, fb5_.buf);
+    if (!guarded) matrix_guard_.pause();
+    // Also commit corrected images through the normal driver path, even
+    // on a flat spectrum. Never redraw unchanged frames on a timer.
+    if (const auto fixed = matrix_guard_.repairs(); fixed != flushed_repairs_) {
+        flushed_repairs_ = fixed;
+        fb5_.has_prev = false;
+    }
+    if (!native && !AudioConfig::alarm_output.android_active())
+        flush_fb(fb5_, own && !guarded);
 }
 
 void FramebufferHw::render_midi_leds(double /*t_sec*/, const LedRingConfig& cfg, const LedScreenConfig& scfg) {
@@ -4024,6 +4198,46 @@ void FramebufferHw::worker_loop() {
             last_sensor_tp = now;
         }
 
+        std::unique_lock<std::mutex> output(output_mu_);
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            const bool ringing = !midi_mode_ && AudioConfig::alarm_output.android_active();
+            if (native_display_.update_alarm(ringing, matrix_guard_) && ringing) {
+                native_clock_active_.store(false);
+                wants_native_clock_.store(false);
+                local_visualizer_.store(false);
+                osd_until_ = {};
+                if (scr_override_one_shot_) scr_text_until_ = {};
+            }
+            if (native_display_.active(now)) {
+                // Skip both SPI writers, brightness changes, cached-frame
+                // repairs and watchdog unblank. A new tick extends the wait.
+                output.unlock();
+                const auto deadline = ringing ? now + std::chrono::milliseconds(150) : native_display_.deadline();
+                cv_.wait_until(lk, deadline, [&] {
+                    return !running_.load() || ringing != AudioConfig::alarm_output.android_active() ||
+                           !native_display_.active(clock::now());
+                });
+                continue;
+            }
+            if (native_display_.take_restore(now)) {
+                // Recompute the current scene, never crossfade through a stale
+                // local OSD. Even a static spectrum/solid ring must write once.
+                fb4_.has_prev = fb5_.has_prev = false;
+                last_fb4_bl_ = last_fb5_bl_ = -1;
+                local_matrix_cache_ = {};
+                last_scene_key_.clear();
+                ring_last_key_.clear();
+                scene_trans_dur_sec_ = ring_trans_dur_ = 0.0;
+                has_osd_display_ = false;
+                // Preserve an established factory clock. Its regular readback
+                // can immediately confirm the current time, even over a rollover.
+                clock_last_minute_key_ = -1;
+                clock_flip_start_t_ = -10.0;
+                next_frame_tp = now;
+            }
+        }
+
         if (force_recover_requested_.exchange(false)) {
             LOGI("Framebuffer", "Manual/watchdog screen recovery triggered");
             {
@@ -4053,13 +4267,17 @@ void FramebufferHw::worker_loop() {
                 scr_trail_buf_.clear();
                 last_scene_key_.clear();
             } else {
-                ioctl(fb5_.fd, FBIOBLANK, 0);
+                if (!native_clock_.active() && !AudioConfig::alarm_output.android_active())
+                    ioctl(fb5_.fd, FBIOBLANK, 0);
                 last_fb5_ok_tp_ = now;
             }
             last_fb5_health_tp = now;
         }
 
-        if (!midi_mode_ && fb5_.fd >= 0 && now - last_fb5_refresh_tp >= std::chrono::milliseconds(20000)) {
+        // A verified shared panel already has a guarded readback. Forcing
+        // a cached frame every 20 s would also replace non-clock SDK artwork.
+        if (!midi_mode_ && fb5_.fd >= 0 && !fb5_.mapped_matrix_supported &&
+            now - last_fb5_refresh_tp >= std::chrono::milliseconds(20000)) {
             fb5_.has_prev = false;
             last_fb5_refresh_tp = now;
         }
@@ -4148,6 +4366,7 @@ void FramebufferHw::worker_loop() {
 
         {
             std::unique_lock<std::mutex> lk(mu_);
+            output.unlock();
             bool trans_active = (std::chrono::duration<double>(now - scene_trans_start_).count() < scene_trans_dur_sec_ + 0.08);
             bool weather_active = (now < weather_until_);
             bool startup_active_lk = (now < startup_until_);
@@ -4169,7 +4388,9 @@ void FramebufferHw::worker_loop() {
             bool scr_has = fb5_present_.load();
             // Every style with a breathing colon / moving element renders at full rate so the pulse is
             // smooth; only the plain "classic" text clock (hard 1 Hz colon blink) idles at 10 fps.
-            bool clock_smooth = (scfg.mode == "clock" && scfg.clock_style != "classic");
+            bool clock_smooth = scr_has && !native_clock_.active() &&
+                                scfg.mode == "clock" && scfg.clock_style != "classic" &&
+                                !static_sleep_digits(sleep_mode_.load(), scfg.clock_style);
             bool continuous_anim = (scfg.mode == "face" || scfg.mode == "snake" ||
                                     scfg.mode == "text" || scfg.mode == "spectrum");
             bool scr_static = (!scr_has || scfg.mode == "off" || (scfg.mode == "clock" && !clock_smooth));
@@ -4181,7 +4402,7 @@ void FramebufferHw::worker_loop() {
                                      clock_smooth || (voice_state_ != VoiceVisualState::Idle) ||
                                      (now < scr_text_until_) || (now < osd_until_) || bl_ramping || clock_flipping ||
                                      timer_scr_active || alert_scene_active || ny_running;
-            int sleep_ms = active_scr_motion ? 20 : 55;
+            int sleep_ms = (scr_has && active_scr_motion) ? 20 : 55;
             if (!transient_active && ring_static && scr_static && !bl_ramping && !clock_flipping) {
                 sleep_ms = (scr_has && scfg.mode == "clock") ? 100 : 500;
             }
@@ -4205,6 +4426,13 @@ json::Value FramebufferHw::get_status_json() {
     obj["fb4Present"] = Value::make_bool(fb4_present_.load());
     obj["fb5Present"] = Value::make_bool(fb5_present_.load());
     obj["fb5Recoveries"] = Value::make_int(fb5_recoveries_.load());
+    obj["nativeClockActive"] = Value::make_bool(native_clock_active_.load());
+    obj["wantsNativeClock"] = Value::make_bool(wants_native_clock());
+    obj["localVisualizer"] = Value::make_bool(has_local_visualizer());
+    obj["screenFrameWrites"] = Value::make_int(screen_frame_writes_.load());
+    obj["screenCacheReads"] = Value::make_int(screen_cache_reads_.load() + matrix_guard_.checks());
+    obj["screenTickRepairs"] = Value::make_int(matrix_guard_.repairs());
+    obj["screenCacheRepairs"] = Value::make_int(screen_cache_repairs_.load() + matrix_guard_.repairs());
     obj["lux"] = Value::make_num(last_lux_.load());
     obj["socTempC"] = Value::make_num(soc_temp_c_.load());
     obj["effectiveBrightness"] = Value::make_int(eff_brightness_.load());
@@ -4223,6 +4451,8 @@ json::Value FramebufferHw::get_status_json() {
         obj["fb5RgbOffsets"] = Value::make_str(
             std::to_string(fb5_.red_off) + "/" + std::to_string(fb5_.green_off) + "/" + std::to_string(fb5_.blue_off));
         auto now_st = std::chrono::steady_clock::now();
+        obj["nativeVolumeActive"] = Value::make_bool(native_display_.volume_active(now_st));
+        obj["nativeAlarmDisplay"] = Value::make_bool(!midi_mode_ && AudioConfig::alarm_output.android_active());
         obj["activeTaskIcon"] = Value::make_str(now_st < task_icon_until_ ? task_icon_id_ : "");
         obj["ledScene"] = Value::make_str(now_st < led_scene_until_ ? led_scene_kind_ : "");
         obj["ledIndicator"] = Value::make_str(led_indicator_kind_);

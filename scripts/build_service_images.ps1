@@ -11,7 +11,7 @@
     - настраивает default-permissions-openstation.xml, prop.default (persist.sys.usb.config=adb,
       persist/service.adb.tcp.port=5555, yndx.intercept.*) и vendor/build.prop
     - интегрирует автономный неблокирующий /vendor/bin/rc_local.sh (поддержка чистого /data и OTA)
-    - удаляет сервисы Яндекса (включая protected APK), обнуляет свободные блоки, проверяет e2fsck -fn
+    - сохраняет службы входа и будильников Макс, обнуляет свободные блоки, проверяет e2fsck -fn
     - формирует dist/OpenStationMax-ROM-v<Version>.zip и rom/rom_manifest.json.
 .EXAMPLE
   .\scripts\build_service_images.ps1
@@ -863,9 +863,8 @@ LDEV=$(/vendor/xbin/busybox losetup -f)
 /vendor/xbin/busybox losetup "$LDEV" "$IMG"
 mount -t ext4 -o rw "$LDEV" "$MNT"
 
-# Удаление сервисов Яндекса и ненужных встроенных плееров с /vendor
+# Оставляем YandexTvServices для входа в аккаунт. Удаляем старый интерфейс и плееры.
 rm -rf \
-    "$MNT/priv-app/YandexTvServices" \
     "$MNT/app/YandexTvAlice" \
     "$MNT/app/YandexWebPlayer" \
     "$MNT/app/YtPlayer" \
@@ -1236,12 +1235,11 @@ LDEV=$(/vendor/xbin/busybox losetup -f)
 /vendor/xbin/busybox losetup "$LDEV" "$IMG"
 mount -t ext4 -o rw "$LDEV" "$MNT"
 
-# Удаление сервисов Яндекса и блоатвари; сохраняем Bluetooth, webview, TvSettings,
+# Сохраняем ServicesIosdk, YandexTvPlatformServices, YandexTvPrivilegedServices,
+# Bluetooth, webview, TvSettings,
 # YandexTvSettings, YandexBleRemote, YandexTvInputService, SystemExtensionService, VendorConfig
 rm -rf \
-    "$MNT/system/priv-app/ServicesIosdk" \
     "$MNT/system/priv-app/YandexUpdater" \
-    "$MNT/system/priv-app/YandexTvPlatformServices" \
     "$MNT/system/priv-app/YandexSetupWizard" \
     "$MNT/system/priv-app/YandexTvBugReportSender" \
     "$MNT/system/priv-app/YandexAdvid" \

@@ -146,9 +146,10 @@ public:
     void stop();
 
     void update_config(const AudioConfig& cfg);
-    // Configure before start. Local commands use the vendor-cleaned signal
-    // before the additional software echo/noise suppression and gain stages.
-    void set_factory_speech_sink(std::function<void(const float*, size_t)> cb) { factory_speech_cb_ = std::move(cb); }
+    // The local recognizer keeps the vendor signal and may also inspect
+    // the same block after echo cancellation, before Clarity and gain.
+    using FactoryPcm = std::function<void(const float*, size_t, const float*, bool)>;
+    void set_factory_speech_sink(FactoryPcm cb) { factory_speech_cb_ = std::move(cb); }
     void set_native_wake_callback(std::function<void()> cb) { native_wake_cb_ = std::move(cb); }
     void set_native_spotter_status_callback(std::function<void(bool)> cb) { native_spotter_status_cb_ = std::move(cb); }
     bool stock_spotter_ready() const { return stock_spotter_ready_.load(); }
@@ -169,6 +170,11 @@ public:
     // Invoked once per playback chunk after start (used for first-sound startup volume ramp).
     using FirstSoundCallback = std::function<void()>;
     void set_first_sound_cb(FirstSoundCallback cb);
+    // Configured once before the playback worker starts.
+    void set_voice_output(std::function<int()> port, std::function<void(bool)> enable) {
+        voice_port_=std::move(port);
+        voice_enable_=std::move(enable);
+    }
     void set_playback_reference_sink(WsAudioCallback cb) {
         std::lock_guard<std::mutex> lk(ws_cb_mu_);
         playback_reference_cb_ = std::move(cb);
@@ -182,7 +188,7 @@ public:
     // hold_id != 0 tags the chunk as belonging to one assistant response so the
     // caller can later ask how many 48k frames of it were already handed to the HAL.
     void play_pcm(const int16_t* samples, size_t frame_count, int sample_rate, int channels,
-                  bool hold, uint32_t hold_id, bool clocked = false, int64_t room_session = -1);
+                  bool hold, uint32_t hold_id, bool clocked = false, int64_t room_session = -1, bool assistant = false);
     void play_pcm(const int16_t* samples, size_t frame_count, int sample_rate, int channels, bool clocked = false) {
         play_pcm(samples, frame_count, sample_rate, channels, false, 0, clocked);
     }
@@ -222,7 +228,10 @@ private:
     friend struct AudioCaptureFixture;
     bool mic_muted() const { return hardware_mute_.load() || mic_muted_.load(); }
     void mute_changed(bool muted);
+    std::function<int()> voice_port_;
+    std::function<void(bool)> voice_enable_;
     struct PlayChunk {
+        bool assistant = false;
         bool clocked = false;
         uint64_t epoch = 0;
         std::vector<int16_t> samples_48k_stereo;
@@ -260,7 +269,8 @@ private:
     mutable std::mutex cfg_mu_;
 
     Pcm16kCallback pcm_cb_;
-    std::function<void(const float*, size_t)> factory_speech_cb_;
+    FactoryPcm factory_speech_cb_;
+    std::vector<float> factory_original_;
     SpectrumCallback spec_cb_;
     InputRetryAllowedCallback input_retry_allowed_;
     HalRecoverCallback hal_recover_cb_;

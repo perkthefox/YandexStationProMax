@@ -1,6 +1,8 @@
 #include "assistant/tls_ws_client.hpp"
 #include "assistant/ca_roots_fallback.hpp"
 #include "assistant/sntp_packet.hpp"
+#include "platform/device_profile.hpp"
+#include "system/station_helpers.hpp"
 #include "utils/base64.hpp"
 #include "utils/logger.hpp"
 #include "utils/text.hpp"
@@ -33,16 +35,13 @@ namespace openstation {
 
 namespace {
 
-constexpr int64_t kMinValidUnixSec = 1735689600LL; // 2025-01-01 UTC
 constexpr size_t kMaxWsPayloadBytes = 16U * 1024U * 1024U;
 constexpr size_t kMaxCloseReasonBytes = 200;
 constexpr size_t kMaxUpgradeBodyPrefixBytes = 1024;
 constexpr size_t kMaxUpgradeBodyFetchBytes = 2048;
 constexpr int kUpgradeBodyFetchBudgetMs = 500;
 
-std::atomic<int64_t> g_last_sntp_ok_steady_ms{0};
 std::atomic<int64_t> g_last_sntp_sync_epoch{0};
-std::atomic<bool> g_initial_sntp_attempted{false};
 
 std::once_flag g_psa_once;
 bool g_psa_ok = false;
@@ -101,63 +100,109 @@ int wait_fd_poll(int fd, short events, int timeout_ms, const std::atomic<bool>& 
     return -2; // aborted
 }
 
-bool sntp_query_host(const char* host, int timeout_ms) {
+int64_t wall_ns(const timespec& t) {
+    return static_cast<int64_t>(t.tv_sec) * kSntpNs + t.tv_nsec;
+}
+
+using SntpClock = std::chrono::steady_clock;
+
+struct SntpAttempt {
+    SntpWindow window;
+    SntpClock::time_point started;
+    int64_t elapsed(SntpClock::time_point now) const {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(now - started).count();
+    }
+    SntpStep check() const {
+        timespec now{};
+        if (clock_gettime(CLOCK_REALTIME, &now) != 0) return SntpStep::Stop;
+        return window.check(wall_ns(now), elapsed(SntpClock::now()));
+    }
+};
+
+SntpStep apply_sntp_reply(const SntpAttempt& attempt, const char* host, const uint8_t* reply,
+                          size_t size, const uint8_t* stamp, int64_t sent_ns, SntpClock::time_point sent) {
+    using namespace std::chrono;
+    timespec received {};
+    if (clock_gettime(CLOCK_REALTIME, &received) != 0) return SntpStep::Stop;
+    const auto arrived = SntpClock::now();
+    const auto at_receive = attempt.window.check(wall_ns(received), attempt.elapsed(arrived));
+    if (at_receive != SntpStep::Probe) return at_receive;
+    const auto rtt = duration_cast<nanoseconds>(arrived - sent).count();
+    if (!sntp_stable_interval(sent_ns, wall_ns(received), rtt)) return SntpStep::Stop;
+    SntpEstimate estimate;
+    if (!estimate_sntp_reply(reply, size, stamp, sent_ns, wall_ns(received), rtt, estimate))
+        return SntpStep::Probe;
+
+    const bool automatic = automatic_time_enabled();
+    timespec now {};
+    if (!automatic || clock_gettime(CLOCK_REALTIME, &now) != 0) return SntpStep::Stop;
+    const auto checked = SntpClock::now();
+    const auto at_apply = attempt.window.check(wall_ns(now), attempt.elapsed(checked));
+    if (at_apply != SntpStep::Probe) return at_apply;
+    const auto age = duration_cast<nanoseconds>(checked - arrived).count();
+    SntpTime target;
+    if (!sntp_target_at_apply(estimate, wall_ns(received), wall_ns(now), age, automatic, target))
+        return SntpStep::Stop;
+    const auto remaining_ns = target.seconds * kSntpNs + target.nanoseconds - wall_ns(now);
+    const bool adjust = estimate.needs_step(remaining_ns);
+    if (adjust) {
+        const timespec ts{static_cast<time_t>(target.seconds), target.nanoseconds};
+        if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
+            LOGW("TlsWs", "SNTP clock_settime failed: errno=%d", errno);
+            return SntpStep::Stop;
+        }
+    }
+    LOGI("TlsWs", "SNTP %s (%s): offset=%+.1fms RTT=%.1fms uncertainty=%.1fms",
+         adjust ? "adjusted" : "verified without adjustment", host,
+         remaining_ns / 1e6, rtt / 1e6, estimate.uncertainty_ns / 1e6);
+    g_last_sntp_sync_epoch.store(target.seconds, std::memory_order_relaxed);
+    return SntpStep::Synchronized;
+}
+
+SntpStep sntp_query_host(const SntpAttempt& attempt, const char* host) {
     struct addrinfo hints {};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
     struct addrinfo* res = nullptr;
-    if (getaddrinfo(host, "123", &hints, &res) != 0 || !res) {
-        return false;
-    }
+    if (getaddrinfo(host, "123", &hints, &res) != 0 || !res) return SntpStep::Probe;
 
-    bool ok = false;
-    for (struct addrinfo* p = res; p != nullptr && !ok; p = p->ai_next) {
+    auto result = SntpStep::Probe;
+    for (struct addrinfo* p = res; p && result == SntpStep::Probe; p = p->ai_next) {
+        const int timeout = attempt.window.poll_ms(attempt.elapsed(SntpClock::now()));
+        if (!timeout) { result = SntpStep::Stop; break; }
         int fd = socket(p->ai_family, p->ai_socktype | SOCK_CLOEXEC, p->ai_protocol);
         if (fd < 0) continue;
 
         uint8_t req[48] = {};
         req[0] = 0x23; // LI=0, VN=4, Mode=3 (client)
         struct timespec now {};
-        clock_gettime(CLOCK_REALTIME, &now);
+        if (connect(fd, p->ai_addr, p->ai_addrlen) != 0 ||
+            clock_gettime(CLOCK_REALTIME, &now) != 0) {
+            ::close(fd);
+            continue;
+        }
+        const auto sent = SntpClock::now();
+        result = attempt.window.check(wall_ns(now), attempt.elapsed(sent));
+        if (result != SntpStep::Probe) { ::close(fd); break; }
         uint64_t stamp = (static_cast<uint64_t>(now.tv_sec + 2208988800ULL) << 32) |
                          ((static_cast<uint64_t>(now.tv_nsec) << 32) / 1000000000ULL);
         for (int i = 0; i < 8; ++i) req[40 + i] = static_cast<uint8_t>(stamp >> (56 - 8 * i));
-        if (connect(fd, p->ai_addr, p->ai_addrlen) == 0 && send(fd, req, sizeof(req), 0) == sizeof(req)) {
+        if (send(fd, req, sizeof(req), 0) == sizeof(req)) {
             struct pollfd pfd {};
             pfd.fd = fd;
             pfd.events = POLLIN;
-            if (poll(&pfd, 1, timeout_ms) > 0 && (pfd.revents & POLLIN)) {
+            if (poll(&pfd, 1, timeout) > 0 && (pfd.revents & POLLIN)) {
                 uint8_t resp[64];
                 ssize_t n = recv(fd, resp, sizeof(resp), 0);
-                SntpTime time;
-                if (n >= 0 && parse_sntp_reply(resp, static_cast<size_t>(n), req + 40,
-                                               kMinValidUnixSec, 2524608000LL, time)) {
-                    const int64_t drift = time.seconds - static_cast<int64_t>(now.tv_sec);
-                    bool applied = (drift < 2 && drift > -2 && now.tv_sec >= kMinValidUnixSec);
-                    if (!applied) {
-                        struct timespec ts {};
-                        ts.tv_sec = static_cast<time_t>(time.seconds);
-                        ts.tv_nsec = time.nanoseconds;
-                        applied = (clock_settime(CLOCK_REALTIME, &ts) == 0);
-                        if (applied) {
-                            LOGI("TlsWs", "Synchronized system clock via SNTP (%s): unix=%lld (drift=%+llds)",
-                                 host, static_cast<long long>(time.seconds), static_cast<long long>(drift));
-                        }
-                    }
-                    if (applied) {
-                        const int64_t st_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count();
-                        g_last_sntp_ok_steady_ms.store(st_ms, std::memory_order_relaxed);
-                        g_last_sntp_sync_epoch.store(time.seconds, std::memory_order_relaxed);
-                        ok = true;
-                    }
-                }
+                if (n >= 0)
+                    result = apply_sntp_reply(attempt, host, resp, static_cast<size_t>(n), req + 40,
+                                              wall_ns(now), sent);
             }
         }
         ::close(fd);
     }
     freeaddrinfo(res);
-    return ok;
+    return result;
 }
 
 std::string sockaddr_to_str(const struct sockaddr* sa) {
@@ -328,25 +373,39 @@ int64_t parse_content_length(const std::string& header_block) {
 
 } // namespace
 
+bool automatic_time_enabled() {
+    if (!platform::current_profile().has_android) return true;
+    const auto result = run_argv_with_timeout({"/system/bin/settings", "get", "global", "auto_time"}, 1, 64);
+    return result.exit_code == 0 && trim_ws_copy(result.output) == "1";
+}
+
 bool ensure_sntp_time(int timeout_ms, bool force_resync) {
-    const time_t now_sec = std::time(nullptr);
-    const int64_t last_ms = g_last_sntp_ok_steady_ms.load(std::memory_order_relaxed);
-    const int64_t st_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (!force_resync && now_sec >= kMinValidUnixSec) {
-        if ((last_ms > 0 && (st_ms - last_ms) < 3600LL * 1000LL) ||
-            g_initial_sntp_attempted.load(std::memory_order_relaxed)) {
-            return true;
-        }
+    // Bootstrap callers only need a plausible date. Share an overlapping
+    // attempt instead of queueing a new DNS and UDP pass for each TLS client.
+    const auto restored = [&] { return !force_resync && valid_wall_time(std::time(nullptr)); };
+    if (restored()) return true;
+    if (timeout_ms <= 0) return false;
+    static std::timed_mutex sync_mu;
+    static SntpClock::time_point last_measurement{};
+    const auto started = SntpClock::now();
+    std::unique_lock<std::timed_mutex> lock(sync_mu, std::defer_lock);
+    if (!lock.try_lock()) {
+        if (!lock.try_lock_until(started + std::chrono::milliseconds(timeout_ms))) return restored();
+        return restored() || (force_resync && last_measurement >= started);
     }
-    g_initial_sntp_attempted.store(true, std::memory_order_relaxed);
-    LOGI("TlsWs", "Syncing system clock via SNTP (cur=%lld, force=%d)...",
-         static_cast<long long>(now_sec), force_resync ? 1 : 0);
-    if (sntp_query_host("time.google.com", timeout_ms)) return true;
-    if (sntp_query_host("pool.ntp.org", timeout_ms)) return true;
-    if (sntp_query_host("time.cloudflare.com", timeout_ms)) return true;
-    if (sntp_query_host("ntp1.stratum2.ru", timeout_ms)) return true;
-    return std::time(nullptr) >= kMinValidUnixSec;
+    timespec initial {};
+    if (clock_gettime(CLOCK_REALTIME, &initial) != 0) return false;
+    const SntpAttempt attempt{{force_resync, wall_ns(initial), int64_t(timeout_ms) * 1000000}, started};
+    if (restored()) return true;
+    if (!automatic_time_enabled()) return restored();
+    for (const char* host : {"time.google.com", "pool.ntp.org", "time.cloudflare.com", "ntp1.stratum2.ru"}) {
+        const auto step = attempt.check();
+        if (step != SntpStep::Probe) return step == SntpStep::ClockRestored;
+        const auto result = sntp_query_host(attempt, host);
+        if (result == SntpStep::Synchronized) last_measurement = SntpClock::now();
+        if (result != SntpStep::Probe) return result != SntpStep::Stop;
+    }
+    return restored();
 }
 
 int64_t last_sntp_sync_epoch() {
@@ -468,6 +527,7 @@ std::shared_ptr<const CachedCaBundle> load_cached_ca_bundle(const std::string& c
 } // namespace
 
 void TlsWsClient::cleanup_tls() {
+    prepared_ = {};
     int fd = -1;
     {
         std::lock_guard<std::mutex> flk(sock_fd_mu_);
@@ -514,33 +574,20 @@ void TlsWsClient::close() {
     cleanup_tls();
 }
 
-bool TlsWsClient::connect(const std::string& host,
-                          int port,
-                          const std::string& path_with_query,
-                          const std::string& ca_pem_path,
-                          std::string& err_out,
-                          int timeout_ms,
-                          const std::string& connect_host_override,
-                          bool tls_probe_only,
-                          const std::vector<std::pair<std::string, std::string>>& extra_headers,
-                          WsUpgradeInfo* upgrade_info,
-                          bool fetch_error_body) {
-    close();
+bool TlsWsClient::prepare_direct(const std::string& host, int port, const std::string& ca_path, int timeout_ms) {
     std::lock_guard<std::mutex> lk(state_mu_);
-    abort_req_.store(false);
+    // New client only. Never reuse a previous user's connection.
+    if (connected_ || sock_fd_.load() >= 0 || abort_req_) return false;
+    std::string err;
+    Timing timing;
+    if (!establish_transport(host, port, ca_path, err, timeout_ms, {}, timing)) return false;
+    prepared_ = {host, ca_path, port, steady_now_ms(), timing};
+    return true;
+}
 
-    ping_count_.store(0);
-    last_ping_ms_.store(0);
-    if (upgrade_info != nullptr) *upgrade_info = WsUpgradeInfo{};
-
-    // Reject malformed extra headers before touching the network (no CR/LF injection, no log of values)
-    for (const auto& hdr : extra_headers) {
-        if (!valid_ws_header_name(hdr.first) || !valid_ws_header_value(hdr.second)) {
-            err_out = "invalid header";
-            return false;
-        }
-    }
-
+bool TlsWsClient::establish_transport(const std::string& host, int port, const std::string& ca_pem_path,
+                                      std::string& err_out, int timeout_ms,
+                                      const std::string& connect_host_override, Timing& timing) {
     if (!ensure_psa_initialized()) {
         err_out = "PSA crypto init failed";
         return false;
@@ -670,6 +717,55 @@ bool TlsWsClient::connect(const std::string& host,
     }
 
     const int64_t tls_ms = steady_now_ms() - t_tls0;
+    timing = {ca_ms, tls_ms, ca_hit};
+    return true;
+}
+
+bool TlsWsClient::connect(const std::string& host,
+                          int port,
+                          const std::string& path_with_query,
+                          const std::string& ca_pem_path,
+                          std::string& err_out,
+                          int timeout_ms,
+                          const std::string& connect_host_override,
+                          bool tls_probe_only,
+                          const std::vector<std::pair<std::string, std::string>>& extra_headers,
+                          WsUpgradeInfo* upgrade_info,
+                          bool fetch_error_body) {
+    std::unique_lock<std::mutex> lk(state_mu_);
+    const auto age = steady_now_ms() - prepared_.ready_ms;
+    const bool ready = !tls_probe_only && connect_host_override.empty() && prepared_.ready_ms > 0 &&
+        age >= 0 && age < 3000 && prepared_.host == host && prepared_.port == port &&
+        prepared_.ca_path == ca_pem_path && !abort_req_.load();
+    Timing timing = prepared_.timing;
+    prepared_ = {};
+    if (!ready) {
+        lk.unlock();
+        close();
+        lk.lock();
+        abort_req_.store(false);
+    }
+
+    ping_count_.store(0);
+    last_ping_ms_.store(0);
+    if (upgrade_info != nullptr) *upgrade_info = WsUpgradeInfo{};
+
+    // Reject malformed extra headers before touching the network (no CR/LF injection, no log of values)
+    for (const auto& hdr : extra_headers) {
+        if (!valid_ws_header_name(hdr.first) || !valid_ws_header_value(hdr.second)) {
+            err_out = "invalid header";
+            if (ready) cleanup_tls();
+            return false;
+        }
+    }
+
+    if (!ready && !establish_transport(host, port, ca_pem_path, err_out, timeout_ms,
+                                       connect_host_override, timing)) return false;
+    if (abort_req_.load()) {
+        err_out = "aborted";
+        cleanup_tls();
+        return false;
+    }
     if (tls_probe_only) {
         cleanup_tls();
         return true;
@@ -798,8 +894,8 @@ bool TlsWsClient::connect(const std::string& host,
     const int64_t ws_ms = steady_now_ms() - t_ws0;
     LOGI("TlsWs", "Connected wss://%s:%d (%s, ca=%lldms%s tls=%lldms ws=%lldms)",
          host.c_str(), port, mbedtls_ssl_get_version(&ssl_),
-         static_cast<long long>(ca_ms), ca_hit ? "(hit)" : "",
-         static_cast<long long>(tls_ms), static_cast<long long>(ws_ms));
+         static_cast<long long>(timing.ca_ms), timing.ca_hit ? "(hit)" : "",
+         static_cast<long long>(timing.tls_ms), static_cast<long long>(ws_ms));
     return true;
 }
 
@@ -1085,7 +1181,7 @@ bool TlsWsClient::try_pop_ws_frame(bool& complete_msg, WsFrame& out, bool& proto
     return true;
 }
 
-WsRecvStatus TlsWsClient::recv_frame(WsFrame& out, int timeout_ms, std::string& err_out) {
+WsRecvStatus TlsWsClient::recv_frame(WsFrame& out, int timeout_ms, std::string& err_out, bool report_pong) {
     std::lock_guard<std::mutex> rlk(recv_mu_);
     if (!connected_.load() || !tls_inited_) {
         err_out = "not connected";
@@ -1111,6 +1207,7 @@ WsRecvStatus TlsWsClient::recv_frame(WsFrame& out, int timeout_ms, std::string& 
                     continue;
                 }
                 if (out.opcode == 0x0A) {
+                    if (report_pong) return WsRecvStatus::Frame;
                     continue;
                 }
                 if (out.opcode == 0x08) {

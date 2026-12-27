@@ -14,3 +14,7 @@ dependencyResolutionManagement {
 }
 rootProject.name = "OpenStationLauncher"
 include(":app")
+
+include(":home")
+include(":overlay")
+include(":live")

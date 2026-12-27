@@ -18,6 +18,15 @@ int main() {
     assert(!openstation::listening_deadline_expired_with_speech_grace(2500ms,3300ms,1,true,true,2500,1500,true));
     assert(openstation::listening_deadline_expired_with_speech_grace(2500ms,18s,1,true,true,2500,1500,true));
     using openstation::openai_listening_deadline_expired;
+    // A name alone gives five seconds to start speaking. A later turn
+    // uses the configured duration, and manual activation keeps its floor.
+    assert(!openai_listening_deadline_expired(4999ms,4999ms,4,false,false,false,true));
+    assert(openai_listening_deadline_expired(5s,5s,4,false,false,false,true));
+    assert(openai_listening_deadline_expired(0s,5s,20,false,false,false,true));
+    assert(!openai_listening_deadline_expired(0s,6s,4,false,true,true,true));
+    assert(!openai_listening_deadline_expired(5s,5s,4,false,false,false,false));
+    assert(openai_listening_deadline_expired(4s,4s,4,true,false,false,true));
+    assert(!openai_listening_deadline_expired(5s,5s,8,true,false,false,true));
     // Requested 3-second follow-up; an empty/echo turn must keep the original
     // elapsed anchor even when idle is refreshed by microphone noise.
     assert(!openai_listening_deadline_expired(2999ms,2999ms,3,true,false));
@@ -46,10 +55,18 @@ int main() {
     assert(listening_deadline_expired(4s, 4s, 4, true));
     assert(!listening_deadline_expired(0s, 5s, 4, true));
     assert(listening_deadline_expired(0s, 6s, 4, true));
-    assert(!listening_deadline_expired(0s, 31s, 30, true));
-    assert(listening_deadline_expired(0s, 32s, 30, true));
-    assert(!listening_deadline_expired(0s, 10s, 4, true, true));
-    assert(listening_deadline_expired(0s, 18s, 4, true, true));
+    // Gemini bounds unconfirmed room noise independently of a long follow-up
+    // setting. An active speaker gets bounded grace, never an unlimited reset.
+    assert(!listening_deadline_expired(0s, 9999ms, 30, true));
+    assert(listening_deadline_expired(0s, 10s, 30, true));
+    assert(!listening_deadline_expired(0s, 11999ms, 30, true, true));
+    assert(listening_deadline_expired(0s, 12s, 30, true, true));
+    assert(!listening_deadline_expired(0s, 7999ms, 4, true, true));
+    assert(listening_deadline_expired(0s, 8s, 4, true, true));
+    assert(!listening_deadline_expired(0s, 1999ms, 1, true));
+    assert(listening_deadline_expired(0s, 2s, 1, true));
+    assert(!listening_deadline_expired(0s, 3999ms, 1, true, true));
+    assert(listening_deadline_expired(0s, 4s, 1, true, true));
     assert(!listening_deadline_expired(0s, 18s, 4, false, true));
     assert(listening_deadline_expired(0s, 24s, 4, false, true));
 

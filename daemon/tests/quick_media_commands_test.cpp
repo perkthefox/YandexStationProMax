@@ -102,7 +102,10 @@ int main() {
     assert(quick_command_from_transcript("стоп таймер").command == QuickCommand::AlarmStop);
     assert(quick_command_from_transcript("перемотай на двадцать одну секунду назад").seconds == -21);
     assert(quick_command_from_transcript("перемотай вперёд на сорок две секунды").seconds == 42);
-    assert(quick_command_from_transcript("хватит").command == QuickCommand::AlarmStop);
+    // A generic stop also controls music. Ringing takes precedence in
+    // dispatch_ringing_stop, covered in alarm_stop_policy_test.
+    assert(quick_command_from_transcript("хватит").command == QuickCommand::Stop);
+    assert(quick_command_from_transcript("отбой").command == QuickCommand::AlarmStop);
     assert(quick_command_from_transcript("останови будильник").command == QuickCommand::AlarmStop);
 
     for (const auto* phrase : {"выключи таймер!", "отключи таймер", "останови таймер", "стоп таймер",

@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#ifdef __APPLE__
+#include <unistd.h>  // mkdtemp
+#endif
 
 // Each test owns a unique directory. Use the runner's sandbox on both Linux
 // and Android, and clean up simulated partitions and plugin files on exit.

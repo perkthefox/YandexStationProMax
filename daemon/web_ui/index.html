@@ -2,22 +2,25 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
+  <meta name="theme-color" content="#10141c" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpenStation Max — Панель управления</title>
+  <title>Station Pro Max · Управление</title>
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
-  <link rel="icon" href="/favicon.svg" sizes="any" type="image/svg+xml" />
+  <link rel="icon" href="/station-mark.svg" sizes="any" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/style.css" />
   <link rel="stylesheet" href="/panel.css" />
   <link rel="stylesheet" href="/house.css" />
   <link rel="stylesheet" href="/settings.css" />
+  <link rel="stylesheet" href="/station.css" />
+  <link rel="stylesheet" href="/yandex-home.css" />
 </head>
 <body>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
-        <img src="/apple-touch-icon.png" alt="" width="36" height="36" style="border-radius:10px;display:block;flex-shrink:0;" />
-        <span>OpenStation <strong>Max</strong></span>
+        <img src="/station-mark.svg" width="40" height="40" alt="">
+        <span>Station <strong>Pro Max</strong></span>
       </div>
 
       <nav class="side-nav" id="tabNav" aria-label="Разделы">
@@ -35,9 +38,9 @@
           <svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 11v2m4-6v10m4-14v18m4-12v6m4-10v14m4-9v4" stroke-width="2.6"/></svg>
           <span class="js-ast-name">Алиса</span>
         </button>
-        <button class="tab" data-tab="home" data-title="Устройства и сценарии">
+        <button class="tab" data-tab="home" data-title="Дом">
           <svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-          <span>Устройства и сценарии</span>
+          <span>Дом</span>
         </button>
         <div class="nav-group-title">Настройки</div>
         <button class="tab" data-tab="sound" data-title="Звук и подсветка">
@@ -73,10 +76,14 @@
 
     <div class="main">
       <header class="appbar">
-        <h1 class="page-title" id="pageTitle">Моя станция</h1>
+        <div class="page-heading">
+          <h1 class="page-title" id="pageTitle">Моя станция</h1>
+          <span id="dashDevice" role="status">Подключение…</span>
+        </div>
+        <button class="bar-action" type="button" id="dashEdit" aria-label="Настроить главную" title="Настроить главную"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m10 11 8.5-8.5a2.1 2.1 0 0 1 3 3L13 14l-4 1Z"/></svg></button>
         <button type="button" class="bar-action" id="findSettings" aria-label="Найти настройку" aria-haspopup="dialog">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
-          <span>Найти настройку</span>
+          <span>Поиск настроек</span><kbd aria-hidden="true">⌘ K</kbd>
         </button>
         <button type="button" class="bar-action" id="badgeOtaUpdate" style="display:none;" aria-label="Доступно обновление" title="Доступно обновление"><img class="sp-ico" src="/sprites/download.svg" alt="" aria-hidden="true" /> Обновление</button>
         <details id="quickMenu">
@@ -116,17 +123,24 @@
       </div>
 
       <main class="content">
+      <nav class="station-jumps" id="stationJumps" aria-label="На этой странице" hidden></nav>
       <!-- TAB 1: MUSIC & TIMERS -->
       <section class="panel active" id="tab-overview">
-        <div class="dash-top">
-          <span id="dashDevice" role="status">Подключение…</span>
-          <button class="btn btn-sm" id="dashEdit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m10 11 8.5-8.5a2.1 2.1 0 0 1 3 3L13 14l-4 1Z"/></svg>Настроить</button>
-        </div>
+        <div class="vista">
+          <div class="vista-clock">
+            <time id="stationTime" aria-label="Время на станции">--:--</time>
+            <span id="stationDate"></span>
+          </div>
+          <div class="vista-extra" id="stationSky" hidden>
+            <div class="vista-degrees"><span id="skyIcon"></span><span id="stationTemp"></span></div>
+            <span id="stationPlace"></span>
+          </div>
         <nav class="dash-links" aria-label="Быстрый доступ">
-          <button type="button" data-goto="home" data-target="houseDevices"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10V6l8-4 8 4v4"/><rect x="3" y="13" width="7" height="8" rx="2"/><rect x="14" y="13" width="7" height="8" rx="2"/></svg>Устройства</button>
+          <button type="button" data-goto="home"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10V6l8-4 8 4v4"/><rect x="3" y="13" width="7" height="8" rx="2"/><rect x="14" y="13" width="7" height="8" rx="2"/></svg>Устройства</button>
           <button type="button" data-goto="home" data-target="housePresets"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="6"/><path d="m10 8 6 4-6 4Z" fill="currentColor" stroke-width="1"/></svg>Сценарии</button>
           <button type="button" data-goto="sound" data-target="ringModes"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8ZM10 21h4"/></svg>Подсветка</button>
         </nav>
+        </div>
         <div id="dashGrid">
           <article data-widget="music" class="dash-tile dash-music">
             <button id="dashCover" data-goto="music" aria-label="Открыть музыку"><img id="dashArt" hidden alt=""></button>
@@ -180,6 +194,12 @@
       <dialog id="morePanel" class="panel-sheet"><div class="row-between"><h2>Ещё</h2><button class="btn" data-close>Закрыть</button></div><div id="moreButtons"></div></dialog>
       <dialog id="tvLayout" class="panel-sheet">
         <div class="row-between"><h2>Главный экран ТВ</h2><button class="btn" data-close>Закрыть</button></div>
+        <p id="tvDisplayStatus" class="hint" role="status" hidden></p>
+        <div id="homePicker" hidden>
+          <label for="tvHome">Лаунчер</label>
+          <select id="tvHome"><option value="new">Новый экран</option><option value="classic">OpenStation</option></select>
+          <button type="button" class="btn" id="tvSwitch">Переключить на ТВ</button>
+        </div>
         <p id="layoutMsg" role="status"></p>
         <div id="tvForm" hidden>
           <div class="tv-scroll">
@@ -221,7 +241,7 @@
         </div>
         <div id="musicYandexLogin">
         <details id="fkPanel" class="card">
-          <summary><strong>F_ckCensor</strong> <span id="fkLabel">Настройки замены треков</span></summary>
+          <summary><strong>Фильтр музыки</strong> <span id="fkLabel">Настройки замены треков</span></summary>
           <div class="fk-body">
             <label><input id="fkEnabled" type="checkbox" disabled> Замена треков со следующего запуска</label>
             <label><input id="fkRestore" type="checkbox" disabled> ↺ Восстанавливать недоступные треки</label>
@@ -436,9 +456,19 @@
           </div>
 
           <div class="stack">
+            <section class="card" id="yandexAlarmCard" aria-labelledby="yandexAlarmTitle">
+              <div class="row-between">
+                <h2 id="yandexAlarmTitle">Будильники Яндекса</h2>
+                <button type="button" class="btn btn-sm" id="refreshYandexAlarms" aria-label="Обновить будильники Яндекса">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4"/></svg>
+                </button>
+              </div>
+              <div id="yandexAlarmRows" aria-live="polite"></div>
+              <p class="hint" id="yandexAlarmHint">Получаю расписание…</p>
+            </section>
             <div class="card" id="timersCard">
-              <h2>Таймеры и будильники</h2>
-              <div class="timer-list" id="timerList"><div class="hint">Нет активных таймеров и будильников.</div></div>
+              <h2>Локальные таймеры и будильники</h2>
+              <div class="timer-list" id="timerList"><div class="hint">Локальных таймеров и будильников пока нет.</div></div>
               <div class="grid-2-tight" style="margin: 12px 0 6px;">
                 <div class="form-row">
                   <label for="alarmVolume">Громкость будильника <span id="lblAlarmVolume">Общая</span></label>
@@ -451,7 +481,7 @@
               </div>
               <p class="hint" style="margin-top:-2px; margin-bottom:12px;">0% — общая громкость станции. После остановки громкость возвращается обратно. Выключить звонок без имени: «Стоп» или «Хватит».</p>
               <div class="create-box">
-                <h3>Создать</h3>
+                <h3>Создать в OpenStation</h3>
                 <div class="seg-group" id="tmKind">
                   <button class="seg active" data-kind="timer" type="button">Таймер</button>
                   <button class="seg" data-kind="alarm" type="button">Будильник</button>
@@ -489,9 +519,9 @@
           <div class="stack">
             <div class="card">
               <h2>Ввод текста на ТВ</h2>
-              <p class="hint">Отправляет текст напрямую в активное поле поиска или ввода на экране телевизора.</p>
+              <p class="hint">Выберите поле ввода на телевизоре и отправьте текст с телефона.</p>
               <div class="input-send-row">
-                <input type="text" id="remoteTextInput" placeholder="Введите текст (напр. Фильмы 4K)..." />
+                <input type="text" id="remoteTextInput" placeholder="Текст для телевизора" />
                 <button class="btn btn-accent" id="btnSendRemoteText">Отправить</button>
               </div>
             </div>
@@ -537,13 +567,13 @@
             <div id="remoteDpadWrap">
               <div class="dpad">
                 <div></div>
-                <button class="btn dpad-btn" data-key="up" aria-label="Вверх"><img class="sp-ico sp-ico-btn" src="/sprites/arrow_up.svg" alt="" aria-hidden="true" /></button>
+                <button class="btn dpad-btn" data-key="up" aria-label="Вверх"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15l7-7 7 7"/></svg></button>
                 <div></div>
-                <button class="btn dpad-btn" data-key="left" aria-label="Влево"><img class="sp-ico sp-ico-btn" src="/sprites/arrow_left.svg" alt="" aria-hidden="true" /></button>
+                <button class="btn dpad-btn" data-key="left" aria-label="Влево"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
                 <button class="btn dpad-btn btn-accent" data-key="center">OK</button>
-                <button class="btn dpad-btn" data-key="right" aria-label="Вправо"><img class="sp-ico sp-ico-btn" src="/sprites/arrow_right.svg" alt="" aria-hidden="true" /></button>
+                <button class="btn dpad-btn" data-key="right" aria-label="Вправо"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
                 <div></div>
-                <button class="btn dpad-btn" data-key="down" aria-label="Вниз"><img class="sp-ico sp-ico-btn" src="/sprites/arrow_down.svg" alt="" aria-hidden="true" /></button>
+                <button class="btn dpad-btn" data-key="down" aria-label="Вниз"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></button>
                 <div></div>
               </div>
             </div>
@@ -687,7 +717,7 @@
               <label for="astRouting">Режим встроенного ассистента</label>
               <select id="astRouting">
                 <option value="live">Gemini Live (прямой голосовой ИИ)</option>
-                <option value="chatgpt_oauth">ChatGPT по подписке Plus/Pro (вход OAuth · без API-ключа · эксп.)</option>
+                <option value="chatgpt_oauth">ChatGPT по подписке (OAuth)</option>
                 <option value="pc">Локальный ИИ на домашнем ПК (облачное распознавание речи)</option>
                 <option value="cloud">Свой ИИ / облачная модель по API-ключу (OpenAI, Groq, OpenRouter, Gemini, DeepSeek, Ollama…)</option>
               </select>
@@ -786,7 +816,7 @@
             </div>
             <div id="astChatGptOAuthFields" hidden>
               <div class="status-banner warn" id="cgOauthBanner" style="margin-bottom:10px">
-                Экспериментальный режим по подписке ChatGPT Plus/Pro (OAuth). Голосовая модель OpenAI Realtime с инструментами станции (при недоступности Realtime — Codex + озвучка).
+                Если Realtime недоступен, станция использует Codex и озвучивает ответ.
               </div>
               <div class="status-banner" id="cgOauthStatus" style="margin-bottom:10px">Аккаунт ChatGPT не подключён</div>
               <div id="cgOauthDeviceBox" hidden style="padding:12px;border:1px solid rgba(56,189,248,0.35);border-radius:12px;background:rgba(15,23,42,0.55);margin-bottom:12px">
@@ -809,7 +839,7 @@
               <div class="form-row">
                 <label for="astOauthVoice">Голос OpenAI Realtime</label>
                 <select id="astOauthVoice">
-                  <option value="marin">Marin — Женский, естественный (рекомендуется)</option>
+                  <option value="marin">Marin · естественный</option>
                   <option value="coral">Coral — Женский, тёплый</option>
                   <option value="shimmer">Shimmer — Женский, лёгкий</option>
                   <option value="sage">Sage — Женский, спокойный</option>
@@ -824,13 +854,21 @@
               <div class="form-row">
                 <label for="astOauthRealtimeModel">Голосовая модель Realtime</label>
                 <select id="astOauthRealtimeModel">
-                  <option value="gpt-realtime-1.5">gpt-realtime-1.5 (Codex Realtime 1.5 · рекомендуется)</option>
-                  <option value="gpt-live-1.1-codex">gpt-live-1.1-codex (Codex Live 1.1)</option>
+                  <option value="gpt-realtime-1.5">gpt-realtime-1.5</option>
+                  <option value="gpt-live-1.1-codex">gpt-live-1.1-codex (совместимость)</option>
                   <option value="gpt-realtime-2.1-mini">gpt-realtime-2.1-mini (быстрая)</option>
                   <option value="gpt-realtime-2.1">gpt-realtime-2.1 (полная)</option>
                   <option value="gpt-realtime-mini">gpt-realtime-mini</option>
                   <option value="gpt-realtime">gpt-realtime</option>
                 </select>
+              </div>
+              <div class="hint">Для пробного вопроса в GPT Live откройте «Настройки станции» → «GPT Live» на телевизоре. Выбранная здесь модель останется основной.</div>
+              <div class="form-row toggle-row">
+                <div>
+                  <label for="astFastRealtimeFollowup">Быстрый старт Realtime</label>
+                  <div class="hint" id="fastRealtimeHint">При запуске и между обращениями держит одно прямое соединение до 42 минут. До обращения передаёт только данные подключения, модель и голос. Звук и история остаются на станции. При выключенном микрофоне соединение закрывается.</div>
+                </div>
+                <input type="checkbox" id="astFastRealtimeFollowup" aria-describedby="fastRealtimeHint" checked>
               </div>
               <div class="form-row">
                 <label for="astOauthModel">Резервная модель Codex (если Realtime недоступен)</label>
@@ -847,7 +885,7 @@
                 </select>
               </div>
               <div class="form-row">
-                <label for="astOauthProxy">Маршрут / Smart DNS (для РФ без VPN)</label>
+                <label for="astOauthProxy">Маршрут / Smart DNS</label>
                 <input id="astOauthProxy" type="text" maxlength="128" placeholder="smart-auto" autocomplete="off" />
               </div>
               <p class="hint"><code>smart-auto</code> — авто-маршрут через встроенный Smart DNS (работает из РФ без VPN); <code>direct</code> — напрямую / через ваш VPN на роутере; либо укажите IP/хост своего SNI-прокси.</p>
@@ -1073,10 +1111,18 @@
 
                 <div class="form-row toggle-row">
                   <div>
-                    <label for="astQuickMusic">Команды без имени во время музыки</label>
-                    <div class="hint">«Стоп», «Дальше», «Пауза», «Тише» и «Громче» во время музыки; «Стоп» / «Хватит» для будильника и таймера работают всегда при включённом голосовом отклике.</div>
+                    <label for="astQuickMusic">Громкость и музыка без имени</label>
+                    <div class="hint">«Тише» и «Громче» работают и в тишине. «Дальше» и «Пауза» управляют плеером во время музыки.</div>
                   </div>
                   <input type="checkbox" id="astQuickMusic" checked />
+                </div>
+
+                <div class="form-row toggle-row">
+                  <div>
+                    <label for="astQuickLight">Свет без имени</label>
+                    <div class="hint">«Включи свет» и «Выключи свет» управляют светом в комнате колонки. Нужна привязка в «Доме с Алисой» и штатное подключение Яндекса.</div>
+                  </div>
+                  <input type="checkbox" id="astQuickLight" />
                 </div>
 
                 <div class="form-row">
@@ -1088,7 +1134,7 @@
                 <div class="form-row">
                   <label for="astVoiceVolStep">Шаг «Тише» / «Громче» <span id="lblAstVoiceVolStep">10%</span></label>
                   <input type="range" id="astVoiceVolStep" min="1" max="30" step="1" value="10" />
-                  <div class="hint">На сколько процентов менять громкость по командам «Тише» и «Громче» (во время музыки и с именем ассистента).</div>
+                  <div class="hint">На сколько процентных пунктов менять громкость по голосовой команде.</div>
                 </div>
 
                 <div class="form-row toggle-row">
@@ -1202,7 +1248,7 @@
 
                 <div class="grid-2-tight">
                   <div class="form-row">
-                    <label>Продолжение диалога (сек)</label>
+                    <label>Ожидание ответа на уточнение, сек.</label>
                     <input type="number" id="astFollowUp" min="0" max="30" value="4" />
                   </div>
                   <div class="form-row">
@@ -1612,6 +1658,34 @@
 
       <!-- TAB 5: SMART HOME (HOME ASSISTANT) -->
       <section class="panel" id="tab-home">
+        <div id="yaHome">
+          <div class="yh-overview">
+            <div class="yh-hero">
+              <div class="yh-kicker" id="yhSource">Яндекс · Умный дом</div>
+              <h2 id="yhHeadline">Загрузка устройств…</h2>
+              <div id="yhSummary" class="yh-summary"></div>
+            </div>
+            <div class="yh-header-tools">
+              <button id="btnYiotRefresh" type="button" class="yh-icon-btn" title="Обновить" aria-label="Обновить устройства"></button>
+              <button id="yhSettings" type="button" class="yh-icon-btn" title="Настройки" aria-label="Настройки Яндекс Умного дома"></button>
+            </div>
+          </div>
+          <div id="yhStatus" role="status" hidden></div>
+          <button type="button" class="btn btn-accent" id="yhSetup" hidden>Открыть настройки</button>
+          <div id="yhDashboard" hidden>
+            <div class="yh-toolbar">
+              <div id="yhViews" role="group" aria-label="Объекты Яндекс Умного дома"></div>
+              <div class="yh-search">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
+                <input type="search" id="yhQuery" autocomplete="off" maxlength="100" placeholder="Найти в доме" aria-label="Поиск по названию или комнате">
+              </div>
+            </div>
+            <div id="yhRooms" role="group" aria-label="Комнаты"></div>
+            <div id="yhContent"></div>
+            <div id="yhUpdated"></div>
+            <p class="hint" id="yhScope" hidden>Здесь видны данные, которые передала станция. Для полного списка групп и сценариев можно подключить прямой API в настройках.</p>
+          </div>
+        </div>
         <div id="homeStudio">
           <div class="card house-block">
             <div class="row-between"><h2>Сценарии дома</h2><button class="btn btn-sm" id="houseRefresh">Обновить</button></div>
@@ -1757,31 +1831,6 @@
           <div class="btn-row">
             <button class="btn btn-sm" id="btnHaReconfig" type="button">Изменить подключение</button>
           </div>
-        </div>
-        <div class="card" id="yandexIotCard" style="margin-top:14px;">
-          <div class="row-between" style="margin-bottom:8px;">
-            <h2>Яндекс Умный дом (API-токен)</h2>
-            <span class="badge" id="yiotBadge">Не настроен</span>
-          </div>
-          <p class="hint" style="margin-bottom:10px;">OAuth-токен из личного кабинета Яндекса (api.iot.yandex.net). Хранится только на станции и доступен ассистенту и лаунчеру.</p>
-          <div class="grid-2-tight">
-            <div class="form-row">
-              <label for="yiotToken">OAuth-токен</label>
-              <input type="password" id="yiotToken" placeholder="y0_…" autocomplete="off" />
-            </div>
-            <div class="form-row toggle-row" style="align-self:end;">
-              <label for="yiotEnabled">Включить интеграцию</label>
-              <input type="checkbox" id="yiotEnabled" />
-            </div>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-sm btn-accent" id="btnYiotSave" type="button">Сохранить токен</button>
-            <button class="btn btn-sm" id="btnYiotRefresh" type="button">Обновить устройства</button>
-            <button class="btn btn-sm btn-danger" id="btnYiotClear" type="button" hidden>Удалить токен</button>
-          </div>
-          <p class="hint" id="yiotStatusMsg" style="margin-top:8px;"></p>
-          <div class="chips" id="yiotScenarios" style="margin-top:8px;"></div>
-          <div class="device-grid" id="yiotDevicesGrid" style="margin-top:12px;"></div>
         </div>
       </section>
 
@@ -2067,6 +2116,8 @@
                   </div>
                   <p class="hint">По умолчанию удержание Алисы на станции или пульте в течение 0,8 секунды открывает мастер установки на ТВ. Настройки сохраняются.</p>
                   <p class="hint">Жесты работают и при выключенном ТВ. Любое нажатие останавливает звонящий таймер или будильник.</p>
+                  <p class="hint" id="factoryWheel">Кольцом громкости управляет штатная служба Яндекса.</p>
+                  <div id="rotaryOptions" hidden>
                   <div class="form-row toggle-row">
                     <label for="rotaryInvert">Инвертировать кольцо громкости</label>
                     <input type="checkbox" id="rotaryInvert" />
@@ -2074,6 +2125,7 @@
                   <div class="form-row">
                     <label for="rotaryStep">Шаг громкости (1..5)</label>
                     <input type="number" id="rotaryStep" min="1" max="5" value="1" />
+                  </div>
                   </div>
                   <hr class="adv-divider" />
                   <div class="row-between" style="margin-bottom:8px;">
@@ -2204,6 +2256,57 @@
             </div>
           </div>
         </div>
+        <section class="card" id="yandexIotCard" aria-labelledby="yhConnectionTitle">
+          <div class="row-between">
+            <h2 id="yhConnectionTitle">Яндекс Умный дом</h2>
+            <span class="badge" id="yiotBadge">Проверка…</span>
+          </div>
+          <div class="form-row toggle-row">
+            <div>
+              <label for="yhNative">Через станцию</label>
+              <p class="hint">Станция использует текущий аккаунт Яндекса. Дополнительный токен не нужен.</p>
+            </div>
+            <input id="yhNative" type="checkbox" checked>
+          </div>
+          <details id="yhApiSettings">
+            <summary>Прямой API Яндекса</summary>
+            <p class="hint">Этот способ необязателен. Когда он включён, панель использует прямое подключение вместо штатного.</p>
+          <p class="hint">Подключайте дом только в доверенной локальной сети. Токен передаётся станции, которая использует его для запросов к Яндексу. Никому не сообщайте токен и не отправляйте его в чат.</p>
+          <div class="form-row toggle-row" id="yhEnabledRow" hidden>
+            <label for="yiotEnabled">Использовать токен</label>
+            <input id="yiotEnabled" type="checkbox">
+          </div>
+          <details id="yhOnboarding">
+            <summary>Как получить токен</summary>
+            <ol>
+              <li><a href="https://oauth.yandex.ru/client/new/" target="_blank" rel="noopener noreferrer">Создайте приложение в Яндекс OAuth</a> для своего аккаунта. Добавьте права <code>iot:view</code> и <code>iot:control</code>.</li>
+              <li>Для ручного получения токена в настройках приложения укажите Redirect URI <code>https://oauth.yandex.ru/verification_code</code>.</li>
+              <li>Введите публичный Client ID своего приложения и перейдите на сайт Яндекса. Войдите в аккаунт владельца дома и разрешите доступ. Секрет приложения здесь не нужен.</li>
+            </ol>
+            <label for="yhClient">Публичный Client ID</label>
+            <div class="yh-client-row">
+              <input id="yhClient" type="text" aria-describedby="yhClientHint" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Из настроек приложения">
+              <a class="btn" aria-disabled="true" id="yhAuthorize" target="_blank" rel="noopener noreferrer">Получить токен ↗</a>
+            </div>
+            <p class="hint" id="yhClientHint" role="status"></p>
+            <p class="hint">Скопируйте отладочный токен со страницы Яндекса и вставьте в поле ниже.</p>
+            <div class="yh-help">
+              <a href="https://yandex.ru/dev/id/doc/ru/tokens/debug-token" target="_blank" rel="noopener noreferrer">Инструкция Яндекса ↗</a>
+              <a href="https://yandex.ru/dev/dialogs/smart-home/doc/ru/concepts/platform-protocol" target="_blank" rel="noopener noreferrer">Права доступа ↗</a>
+            </div>
+          </details>
+          <label for="yiotToken" id="yhTokenLabel">OAuth-токен</label>
+          <div class="yh-client-row">
+            <input type="password" id="yiotToken" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Вставьте токен">
+            <button type="button" class="btn btn-accent" id="btnYiotSave" disabled>Проверить и сохранить</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-danger" id="btnYiotClear" hidden>Удалить токен</button>
+          </div>
+          </details>
+          <p class="hint" role="status" id="yiotStatusMsg"></p>
+          <button type="button" class="btn" id="yhOpen">Открыть дом</button>
+        </section>
       </section>
 
       <!-- TAB 7: PLUGINS & AUDIO DSP STUDIO -->
@@ -2211,7 +2314,7 @@
         <div class="card pl-hero">
           <div class="pl-hero-top">
             <div>
-              <h2>Плагины OpenStation Max</h2>
+              <h2>Установленные плагины</h2>
               <p class="hint" id="plStatsLine">Модульная система расширений и встроенный аудиопроцессор DSP.</p>
             </div>
             <div class="btn-row" style="margin-top:0; align-items:center;">
@@ -2249,12 +2352,12 @@
 
     <nav class="bottom-nav" aria-label="Разделы">
       <button class="tab active" data-tab="overview" data-title="Моя станция"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg></span><span>Главная</span></button>
+      <button class="tab" data-tab="home" data-title="Дом"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span><span>Дом</span></button>
       <button class="tab" data-tab="music" data-title="Музыка и таймеры"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span>Музыка</span></button>
       <button class="tab" data-tab="alice" data-title="Алиса" id="mobTabAlice"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 11v2m4-6v10m4-14v18m4-12v6m4-10v14m4-9v4" stroke-width="2.6"/></svg></span><span class="js-ast-name">Алиса</span></button>
       <button class="tab" data-tab="remote" data-title="Пульт"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="4"/><circle cx="12" cy="8.5" r="2.5"/><path d="M10 15h4M10 18h4"/></svg></span><span>Пульт</span></button>
       <button id="dashMore" class="more-tab" type="button" aria-label="Ещё"><span class="pill"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="20" cy="12" r="2"/></svg></span><span>Ещё</span></button>
       <button class="tab" data-tab="sound" data-title="Звук и подсветка"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16M3 14h4M10 8h4M17 16h4"/></svg></span><span>Звук</span></button>
-      <button class="tab" data-tab="home" data-title="Устройства и сценарии"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span><span>Дом</span></button>
       <button class="tab" data-tab="plugins" data-title="Плагины"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z"/></svg></span><span>Плагины</span></button>
       <button class="tab" data-tab="system" data-title="Система"><span class="pill"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span><span>Система</span></button>
     </nav>
@@ -2749,9 +2852,23 @@
       <div role="status" id="volError" hidden></div>
     </div>
   </dialog>
+  <dialog class="panel-sheet" id="yhDialog" aria-labelledby="yhDialogTitle">
+    <div class="row-between"><h2 id="yhDialogTitle"></h2><button class="btn" type="button" id="yhClose" aria-label="Закрыть">×</button></div>
+    <div id="yhBody"></div>
+  </dialog>
+  <dialog class="panel-sheet" id="yhConfirm" aria-labelledby="yhConfirmTitle">
+    <h2 id="yhConfirmTitle"></h2>
+    <p id="yhConfirmText"></p>
+    <div class="btn-row">
+      <button class="btn" type="button" id="yhCancel" autofocus>Отмена</button>
+      <button class="btn btn-accent" type="button" id="yhProceed">Подтвердить</button>
+    </div>
+  </dialog>
   <div class="toast" id="toast"></div>
+  <script src="/station.js"></script>
   <script src="/panel.js"></script>
   <script src="/house.js"></script>
+  <script src="/yandex-home.js"></script>
   <script src="/app.js"></script>
   <script src="/settings.js"></script>
   <script src="/plugins.js"></script>

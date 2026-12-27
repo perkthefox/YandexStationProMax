@@ -1,4 +1,5 @@
 #include "system/tv_app_control.hpp"
+#include "system/screen_elements.hpp"
 #include "system/station_helpers.hpp"
 #include "hw/uinput_keys.hpp"
 #include <cassert>
@@ -15,7 +16,7 @@ std::vector<std::vector<std::string>> calls;
 bool lose_focus = false, reject_play = false, change_activity = false;
 bool reject_search = false, timeout_launch = false, change_during_media = false;
 int sends = 0, screenshots = 0;
-std::string after_tap, after_text;
+std::string after_tap, after_text, uncompressed_xml, shelf, after_right, during_screenshot, before_dispatch;
 std::string node(const std::string& text, const std::string& extra = "", const std::string& bounds="[10,40][50,100]") {
     return "<node package=\"" + pkg + "\" enabled=\"true\" text=\"" + text +
            "\" bounds=\"" + bounds + "\" " + extra + "/>";
@@ -35,7 +36,9 @@ Value app(const char* package) {
 }
 }
 UinputKeys::~UinputKeys() = default;
-bool UinputKeys::send_android_action(const std::string& key) { calls.push_back({"key",key}); return true; }
+bool UinputKeys::send_android_action(const std::string& key) { calls.push_back({"key",key});
+    if (key=="right" && !after_right.empty()) shelf=after_right;
+    return true; }
 bool is_valid_package_name(const std::string& p) { return !p.empty() && p.find('.') != std::string::npos; }
 bool is_udp_port_bound(int port) { return port == 8085; }
 void dispatch_remote_text(const std::string& s) {
@@ -48,13 +51,29 @@ std::string get_tv_media_summary() {
     return media;
 }
 std::string get_tv_foreground_summary() { return focus; }
-TvScreenCapture capture_tv_screen_for_assistant(int) { ++screenshots; return {}; }
+TvScreenCapture capture_tv_screen_for_assistant(int) { ++screenshots;
+    TvScreenCapture cap;
+    if (!during_screenshot.empty()) {
+        cap.ok=true;
+        cap.foreground_app=focus.substr(0,focus.find('/'));
+        cap.focused_window=focus;
+        cap.jpeg_base64="SAMPLE";
+        shelf=during_screenshot;
+    }
+    return cap; }
 ShellResult run_argv_with_timeout(const std::vector<std::string>& argv, int, size_t, int) {
     calls.push_back(argv);
     if (argv.front() == "/system/bin/uiautomator") {
         if (lose_focus) focus = "another.app/.Main";
         if (change_activity) focus = pkg + "/.Login";
+        if (argv.size() == 3 && !uncompressed_xml.empty()) return {0,false,uncompressed_xml};
         return {0,false,xml};
+    }
+    if (argv.front() == "/system/bin/dumpsys") {
+        assert(argv[1] == "activity" && argv[2] == focus && argv[3] == "--station-home-json");
+        auto visible=shelf;
+        if (!before_dispatch.empty()) shelf=before_dispatch;
+        return {0,false,visible};
     }
     if (argv.front() == "/system/bin/am") {
         assert(argv[4] == "-p" && argv[5] == pkg);
@@ -77,6 +96,20 @@ int main() {
     assert(rank("Кинопоиске","com.example.video","Кинопоиск ТВ") > 0);
     assert(rank("Ютубе","com.example.video","YouTube TV") > 0);
     assert(!rank("Кинопоиск","fake.kinopoiskfake.tv","Other"));
+    assert(rank("Открой приложение «Бай Лампа» на телевизоре","top.rootu.bylumpa","") == 2);
+    assert(rank("в приложении Лампа","top.rootu.bylumpa","top.rootu.bylumpa") == 1);
+    assert(rank("в Лампе","top.rootu.bylumpa","BYLAMPA") == 1);
+    assert(rank("Лампа","other.app","Lampa") > rank("Лампа","top.rootu.bylumpa","BYLAMPA"));
+    assert(!rank("Включи лампу на кухне","top.rootu.bylumpa","BYLAMPA"));
+    assert(!rank("Лампа и Кинопоиск","top.rootu.bylumpa","BYLAMPA"));
+    assert(!rank("не открывай Лампу","top.rootu.bylumpa","BYLAMPA"));
+    assert(!rank("яндекс","ru.yandex.kinopoisk","Яндекс Кинопоиск"));
+    assert(rank("в ВК Видео","a.b","VK Видео") == 2);
+    assert(rank("Смарт Тюб","com.liskovsoft.smarttubetv","") == 2);
+    assert(rank("ютуб","com.google.android.youtube.tv","") > rank("ютуб","com.liskovsoft.smarttubetv",""));
+    assert(rank("запусти Коди","org.xbmc.kodi","") == 2);
+    assert(display_name("com.openstation.launcher") == "OpenStation");
+    assert(display_name("com.perkthefox.station.home") == "Главный экран");
     assert(!music_app("Яндекс Кинопоиск") && music_app("Яндекс Музыка"));
     assert(!valid_text(" \n ") && !valid_key("power") && !valid_key("home"));
     assert(!started(0,"java.lang.SecurityException"));
@@ -113,6 +146,8 @@ int main() {
     assert(!read_screen(screen(node("Купить")),pkg).unique("Купить"));
     assert(!read_screen(screen(node("Смотреть","content-desc=\"Оплатить 99 ₽\"")),pkg).unique("Смотреть"));
     assert(!read_screen(screen(node("Войти")),pkg).unique("Войти"));
+    assert(read_screen(screen(node("","content-desc=\"Код подтверждения\"")+node("secret")),pkg).secret);
+    assert(read_screen(screen(node("","resource-id=\"tv:id/qr_code\"")),pkg).secret);
     assert(!read_screen(screen(node("Выбрать","","[]")),pkg).unique("Выбрать"));
     const auto dune = node("","content-desc=\"Дюна, 2021, фильм\"");
     const auto remake = node("Дюна (1984)","","[5,90][99,190]");
@@ -270,5 +305,116 @@ int main() {
     apps.push(app("ru.kinopoisk.other"));
     r = step("play","Дюна");
     assert(!r.get("ok")->as_bool() && r.get("candidates")->arr_val.size() == 2 && calls.empty());
+    apps = Value::make_arr(); // The foreground app can be absent from the launcher cache.
+    args.obj_val.erase("app");
+    args.obj_val.erase("image");
+    focus = pkg + "/.Main";
+    lose_focus = false;
+    xml = screen(node("Дюна","focused=\"true\"")+node("Оплатить подписку"));
+    r = step("inspect","");
+    assert(r.get("ok")->as_bool() && r.get("focusedWindow")->as_str() == focus);
+    assert(r.get("visibleLabels")->arr_val.size() == 1 && r.get("selectableLabels")->arr_val.size() == 1);
+    assert(r.get("focused")->as_str() == "Дюна" && r.get("availableActions")->arr_val.size() == 4);
+    assert(r["elements"].arr_val.size()==1 && r["elements"].arr_val.front()["focused"].as_bool());
+    assert(r.dump(-1).find("Оплатить") == std::string::npos);
+    assert(!step("open","").get("ok")->as_bool() && calls.empty());
+    args["app"] = Value::make_str("текущее");
+    assert(step("select","Дюна").get("ok")->as_bool() && calls[1].back()=="center");
+    xml = screen(search_box());
+    assert(step("type","Летнее кино").get("ok")->as_bool() && typed == "Летнее кино");
+    xml = "ERROR: null root node returned by UiTestAutomationBridge.";
+    uncompressed_xml = screen(node("Афиша"));
+    assert(step("inspect","").get("screenReadable")->as_bool() && calls.size() == 2);
+    uncompressed_xml.clear();
+    args["image"] = Value::make_bool(true);
+    r = step("inspect","");
+    assert(r.get("navigationOnly")->as_bool() && !screenshots);
+    assert(!step("select","Афиша").get("ok")->as_bool() && calls.size() == 2);
+    args["key"] = Value::make_str("center");
+    assert(!step("key","Афиша").get("ok")->as_bool() && calls.size() == 2);
+    args["key"] = Value::make_str("right");
+    assert(step("key","").get("ok")->as_bool() && calls[2].back() == "right");
+    change_activity = true;
+    assert(!step("key","").get("ok")->as_bool() && calls.size() == 1);
+    change_activity = false;
+    assert(step("inspect","").get("userActionRequired")->as_bool() && calls.empty());
+    assert(!screenshots);
+    focus = "com.perkthefox.station.home/com.openstation.launcher.StationHomeActivity";
+    shelf = "ACTIVITY...\nSTATION_HOME_JSON:{\"private\":true}\n";
+    assert(step("inspect","").get("userActionRequired")->as_bool() && calls.size()==1 && !screenshots);
+    args.obj_val.erase("image");
+    shelf = R"(STATION_HOME_JSON:{"private":true,"widgetId":931})";
+    auto widget = step("inspect","");
+    assert(widget.get("userActionRequired")->as_bool() && widget.get("widgetId")->as_i64() == 931 && !screenshots);
+    shelf = R"(STATION_HOME_JSON:{"private":false,"items":[{"label":"Музыка","focused":true,"enabled":true,"x":450,"y":780}]})";
+    r = step("inspect","");
+    assert(r.get("ok")->as_bool() && r.get("appLabel")->as_str() == "Главный экран");
+    assert(r.get("focused")->as_str() == "Музыка" && calls.size()==1);
+    args["app"] = Value::make_str("Главный экран");
+    assert(step("inspect","").get("ok")->as_bool());
+    assert(step("select","Музыка").get("ok")->as_bool() && calls[2].back() == "center");
+    shelf += "\nSTATION_HOME_JSON:{\"private\":true}";
+    assert(!step("select","Музыка").get("ok")->as_bool() && calls.size()==1);
+    args.obj_val.erase("app");
+    const std::string first=R"(STATION_HOME_JSON:{"private":false,"screen":"home","revision":4,"imageAllowed":false,"items":[{"role":"app","label":"Плеер","focused":true,"enabled":true,"bounds":[10,10,110,110],"x":60,"y":60},{"role":"app","label":"Плеер","focused":false,"enabled":true,"bounds":[120,10,220,110],"x":170,"y":60}]})";
+    const std::string second=R"(STATION_HOME_JSON:{"private":false,"screen":"home","revision":5,"imageAllowed":false,"items":[{"role":"app","label":"Плеер","focused":false,"enabled":true,"bounds":[10,10,110,110],"x":60,"y":60},{"role":"app","label":"Плеер","focused":true,"enabled":true,"bounds":[120,10,220,110],"x":170,"y":60}]})";
+    shelf=first;
+    args["image"]=Value::make_bool(true);
+    r=step("inspect","");
+    assert(r["elements"].arr_val.size()==2 && r["selectableLabels"].arr_val.empty() && screenshots==0);
+    auto el=r["elements"].arr_val.back();
+    assert(el["role"].as_str()=="app" && el["bounds"].arr_val.size()==4 && el["x"].as_int()==170);
+    args["element"]=el["ref"];
+    shelf=second;
+    r=step("select","");
+    assert(r["staleElement"].as_bool() && !r["ok"].as_bool() && calls.size()==1);
+    args["element"]=Value::make_str("170,60");
+    assert(!step("select","")["ok"].as_bool() && calls.empty());
+    args.obj_val.erase("element");
+    shelf=first;
+    assert(!step("select","Плеер")["ok"].as_bool() && calls.size()==1);
+    auto right_ref=[&] {
+        args.obj_val.erase("element");
+        auto layout=step("inspect","");
+        args["element"]=layout["elements"].arr_val.back()["ref"];
+    };
+    right_ref();
+    r=step("select","");
+    assert(r["ok"].as_bool() && r["actionSent"].as_bool() && !r["observedChange"].as_bool());
+    assert(calls[2]==(std::vector<std::string>{"/system/bin/input","tap","170","60"}));
+    assert(step("select","")["staleElement"].as_bool() && calls.size()==1);
+    right_ref();
+    before_dispatch=second;
+    assert(step("select","")["staleElement"].as_bool() && calls.size()==2);
+    before_dispatch.clear();
+    shelf=first;
+    right_ref();
+    after_right=second;
+    r=step("focus","");
+    assert(r["focusVerified"].as_bool() && r["observedChange"].as_bool());
+    assert(calls.size()==4 && calls[1]==(std::vector<std::string>{"key","right"}));
+    right_ref();
+    assert(step("focus","")["focusVerified"].as_bool() && calls.size()==2);
+    right_ref();
+    calls.clear();
+    assert(!execute(args,apps,remote,&abort,[]{return false;})["ok"].as_bool() && calls.empty());
+    args.obj_val.erase("element");
+    shelf=first;
+    shelf.replace(shelf.find("Allowed\":false")+9,5,"true");
+    during_screenshot=shelf;
+    r=step("inspect","");
+    assert(r["__liveImageB64"].as_str()=="SAMPLE");
+    during_screenshot=second;
+    r=step("inspect","");
+    assert(!r["ok"].as_bool() && !r.get("__liveImageB64") && !r.get("elements"));
+    const auto now=std::chrono::steady_clock::now();
+    Elements refs;
+    auto visible=read_screen(screen(node("Плеер","clickable=\"true\"")),pkg);
+    auto map=Value::make_obj();
+    refs.publish(map,visible,"tv.app/.Main",now);
+    auto ref=map["elements"].arr_val.front()["ref"].as_str();
+    assert(refs.resolve(ref,visible,"tv.app/.Main",now));
+    assert(!refs.resolve(ref,visible,"tv.app/.Other",now));
+    assert(!refs.resolve(ref,visible,"tv.app/.Main",now+std::chrono::seconds(46)));
     std::cout << "TV app control OK\n";
 }

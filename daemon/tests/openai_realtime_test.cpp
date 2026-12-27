@@ -249,6 +249,11 @@ void test_pure_helpers() {
     assert(!model_allowed("gpt-realtime"));
     assert(!model_allowed("gpt-4o-realtime-preview"));
     assert(!model_allowed(""));
+    assert(probe_rejection(parse(R"({"code":"model_not_found","message":"private"})")) == "model_not_found");
+    assert(probe_rejection(parse(R"({"code":"unknown_parameter","param":"session.audio.input.transcription.keywords"})")) == "transcription");
+    assert(probe_rejection(parse(R"({"param":"model","code":"invalid_model","message":"use the Live API instead"})")) == "live_protocol");
+    assert(probe_rejection(parse(R"({"code":"unknown_parameter","param":"session.tools[0]"})")) == "tools");
+    assert(probe_rejection(parse(R"({"message":"private","code":"sk-fake","param":"secret"})")) == "other");
 
     // sanitize_api_key: Bearer prefix (any case), whitespace, control bytes, cap
     assert(sanitize_api_key("sk-abc") == "sk-abc");
@@ -735,6 +740,21 @@ void test_send_tool_results() {
         f.tx.clear();
         auto evs = f.feed(response_done("resp_2", "completed"));
         assert(signature(evs) == "turn_done" && f.tx.empty());
+    }
+    {
+        Fixture f;
+        f.sess.send_tool_results({{"screen", ok}}, true, f.tx, "aGVsbG8=");
+        assert(f.tx.size() == 3 && type_of(f.tx[2]) == "response.create");
+        assert(f.tx[0].find("aGVsbG8=") == std::string::npos);
+        auto frame = parse(f.tx[1]);
+        auto& item = *frame.get("item");
+        assert(item.get("role")->as_str() == "user");
+        auto& part = item.get("content")->arr_val[0];
+        assert(part.get("type")->as_str() == "input_image");
+        assert(part.get("image_url")->as_str() == "data:image/jpeg;base64,aGVsbG8=");
+        f.tx.clear();
+        f.sess.send_tool_results({{"screen", ok}}, false, f.tx, "aGVsbG8=");
+        assert(f.tx.size()==1);
     }
     {
         // continue_turn=false: outputs only
@@ -1675,6 +1695,44 @@ void test_classification() {
 // silence is deleted from the conversation and the host gets TurnDropped instead.
 void test_transcript_gate() {
     const std::vector<int16_t> pcm(1600, 0);
+    // A name by itself leaves no model input and no response. A new
+    // question may follow on the same connection after a quiet pause.
+    for (const char* name : {"Алиса!", "ALICE", "Алиса, Алиса.", "Алис?", "Яндекс!"}) {
+        SessionParams p;
+        p.wake_addresses="▁а ли са @алиса\nАлис\nЯндекс";
+        Fixture f(p);
+        f.sess.on_audio_16k(pcm.data(),pcm.size(),f.tx);
+        f.tx.clear();
+        assert(f.sess.end_turn(f.tx,true));
+        assert(f.tx.size()==1 && type_of(f.tx.front())=="input_audio_buffer.commit");
+        f.tx.clear();
+        f.feed(input_committed("wake1"));
+        assert(f.feed(transcription("delta","wake1","Али")).empty());
+        auto r=f.feed(transcription("completed","wake1",name));
+        assert(signature(r)=="turn_dropped" && r[0].text=="wake only");
+        assert(f.tx.size()==1 && type_of(f.tx[0])=="conversation.item.delete");
+        assert(!f.sess.response_active() && f.sess.diag().wake_only==1);
+        f.tx.clear();
+        assert(f.tick(5100).empty() && f.tx.empty());
+        f.sess.on_audio_16k(pcm.data(),pcm.size(),f.tx);
+        f.tx.clear();
+        assert(f.sess.end_turn(f.tx,true));
+        f.feed(input_committed("question2"));
+        f.tx.clear();
+        assert(signature(f.feed(transcription("completed","question2","Сколько времени?")))=="user_text_delta");
+        assert(f.tx.size()==1 && type_of(f.tx.front())=="response.create");
+    }
+    for (const char* request : {"Алиса, громкость 5", "Алиса, ты тут?", "Алиса 2", "Алиса, стоп"}) {
+        SessionParams p;
+        p.wake_addresses="Алиса";
+        Fixture f(p);
+        f.sess.on_audio_16k(pcm.data(),pcm.size(),f.tx);
+        assert(f.sess.end_turn(f.tx,true));
+        f.feed(input_committed("query"));
+        f.tx.clear();
+        assert(signature(f.feed(transcription("completed","query",request)))=="user_text_delta");
+        assert(f.tx.size()==1 && type_of(f.tx[0])=="response.create");
+    }
     // echo of the reply -> item deleted, no response
     {
         Fixture f;
@@ -1879,6 +1937,194 @@ void test_transcript_gate() {
     }
 }
 
+// A 2.64 s first item (including 1.5 s of pre-roll) may contain just the
+// name and one word. New speech can start before the first ASR result.
+void test_possible_wake_continuation(){
+    SessionParams p; p.wake_addresses="Алиса";
+    const std::vector<int16_t> pcm(2640 * 16, 50);
+    auto begin=[&](Fixture& f,const char* id){
+        f.sess.on_audio_16k(pcm.data(),pcm.size(),f.tx);
+        assert(f.sess.end_turn(f.tx,true));
+        f.tx.clear(); f.feed(input_committed(id));
+        assert(f.tick(f.now).empty());
+    };
+    auto maybe=[&](Fixture& f,const char* id,const char* text){
+        f.sess.set_wake_continuation(false,true);
+        assert(f.feed(transcription("completed",id,text)).empty());
+        assert(f.sess.transcript_gate_pending() && f.tx.empty() && !f.sess.response_active());
+    };
+    {
+        Fixture f(p); begin(f,"first"); f.now += 100;
+        assert(f.feed(transcription("delta","first","Алиса")).empty());
+        maybe(f,"first","Алиса включи");
+        f.now += 479;
+        f.sess.on_audio_16k(pcm.data(), 400*16, f.tx);
+        assert(count_type(f.tx,"input_audio_buffer.append")==1); f.tx.clear();
+        f.sess.set_wake_continuation(true,true);
+        f.sess.set_wake_continuation(false,false);
+        assert(f.tick(f.now).empty() && f.tx.empty() && !f.sess.transcript_gate_pending() && f.sess.appended());
+        assert(f.sess.end_turn(f.tx,true));
+        f.tx.clear(); f.feed(input_committed("last"));
+        maybe(f,"last","свет на кухне и музыку");
+        f.sess.set_wake_continuation(false,false);
+        auto events=f.tick(f.now+1);
+        assert(signature(events)=="user_text_delta" && events.front().text=="Алиса включи свет на кухне и музыку");
+        assert(events.front().item_id=="last" && events.front().user_text_final);
+        assert(count_type(f.tx,"response.create")==1 && count_type(f.tx,"conversation.item.delete")==0);
+    }
+    for(bool disprove:{true,false}){
+        Fixture f(p);begin(f,"first");
+        maybe(f,"first","Алиса, погода");
+        auto ts=f.now;
+        for(int dt:{0,25,100,200,479}){
+            f.now=ts+dt;
+            f.sess.set_wake_continuation(false,true);
+            assert(f.feed(transcription("delta","first","шум")).empty());
+            assert(f.feed(transcription("completed","first","дубликат")).empty());
+            assert(f.feed(transcription("failed","first","")).empty());
+            assert(f.tick(f.now).empty() && f.tx.empty() && f.sess.transcript_gate_pending());
+            if(disprove) break;
+        }
+        f.sess.set_wake_continuation(false,!disprove);
+        auto events=f.tick(ts+(disprove?1:480));
+        assert(signature(events)=="user_text_delta" && events.front().text=="Алиса, погода");
+        assert(count_type(f.tx,"response.create")==1 && !f.sess.transcript_gate_pending());
+        assert(f.tick(f.now+1000).empty() && count_type(f.tx,"response.create")==1);
+    }
+    for(int origin:{0,1000}){
+        Fixture f(p); f.now=origin; begin(f,"first");
+        f.now += openstation::openai_rt::kTranscriptGateMs-1;
+        maybe(f,"first","Алиса погода");
+        auto events=f.tick(f.now+1);
+        assert(signature(events)=="user_text_delta" && count_type(f.tx,"response.create")==1);
+        Fixture g(p); g.now=origin; begin(g,"late");
+        g.now += openstation::openai_rt::kTranscriptGateMs;
+        g.sess.set_wake_continuation(false,true);
+        events=g.feed(transcription("completed","late","Алиса погода"));
+        assert(signature(events)=="turn_dropped" && !count_type(g.tx,"response.create"));
+    }
+    for (auto text:{"","Алиса!"}) {
+        Fixture f(p); begin(f,"first");
+        f.sess.set_wake_continuation(false,true);
+        auto events=f.feed(transcription("completed","first",text));
+        assert(signature(events)=="turn_dropped" && !f.sess.transcript_gate_pending());
+        assert(f.tick(f.now+600).empty() && !count_type(f.tx,"response.create"));
+    }
+    for(int action=0;action<4;action++){
+        Fixture f(p);begin(f,"first"); maybe(f,"first","Алиса включи");
+        if (action==0) f.sess.on_local_barge_in_played(0,0,false,f.tx);
+        if (action==1) f.sess.send_text("Погода",f.tx);
+        if (action==2) f.sess.clear_input_buffer(f.tx);
+        if (action==3) f.sess.cancel_response(f.tx);
+        assert(item_ops(f.tx,"conversation.item.delete")==std::vector<std::string>{"first"});
+        assert(f.tick(f.now+600).empty() && !f.sess.transcript_gate_pending());
+        assert(f.feed(transcription("completed","first","дубликат")).empty());
+        assert(count_type(f.tx,"response.create")==static_cast<size_t>(action==1));
+    }
+}
+
+void test_split_wake_turn() {
+    SessionParams p;
+    p.wake_addresses = "Алиса";
+    const std::vector<int16_t> pcm(2640 * 16, 50);
+    auto commit = [&](Fixture& f, const char* id) {
+        f.sess.on_audio_16k(pcm.data(), pcm.size(), f.tx);
+        assert(f.sess.end_turn(f.tx, true));
+        f.feed(input_committed(id));
+        assert(count_type(f.tx, "input_audio_buffer.commit") == 1);
+        assert(!count_type(f.tx, "response.create"));
+        f.tx.clear();
+    };
+    auto hold = [&](Fixture& f) {
+        commit(f, "first");
+        f.sess.set_wake_continuation(true);
+        assert(f.feed(transcription("delta", "first", "Алиса")).empty());
+        f.sess.set_wake_continuation(false); // pause before the final transcript
+        assert(f.feed(transcription("completed", "first", "Алиса, сделай")).empty());
+        assert(f.tx.empty() && !f.sess.response_active() && !f.sess.transcript_gate_pending());
+    };
+    for (bool name_only : {false,true}) {
+        Fixture f(p);
+        commit(f, "first");
+        f.now += 400;
+        f.sess.on_audio_16k(pcm.data(), 400*16, f.tx);
+        assert(count_type(f.tx, "input_audio_buffer.append") == 1);
+        f.tx.clear();
+        f.sess.set_wake_continuation(true);
+        const auto initial = f.feed(transcription("completed","first",name_only ? "Алиса!" : "Алиса, сделай"));
+        if (name_only) {
+            assert(signature(initial) == "turn_dropped" && initial.front().text == "wake only");
+            assert(item_ops(f.tx,"conversation.item.delete") == std::vector<std::string>{"first"});
+        } else assert(initial.empty() && f.tx.empty());
+        assert(!f.sess.response_active() && !f.sess.transcript_gate_pending() && f.sess.appended());
+        assert(!count_type(f.tx, "response.create"));
+        f.tx.clear();
+        assert(f.sess.end_turn(f.tx, true));
+        assert(f.tx.size()==1 && type_of(f.tx.front())=="input_audio_buffer.commit");
+        f.feed(input_committed("last"));
+        assert(f.feed(transcription("completed", "first", "Устаревший текст")).empty());
+        const auto result = f.feed(transcription("completed", "last", "свет ярче"));
+        assert(signature(result)=="user_text_delta");
+        assert(result.front().text == (name_only ? "свет ярче" : "Алиса, сделай свет ярче"));
+        assert(result.front().item_id == "last" && result.front().user_text_final);
+        assert(f.feed(transcription("completed", "last", "дубликат")).empty());
+        assert(count_type(f.tx,"response.create") == 1 && f.sess.response_active());
+    }
+    // More than one short pause, beginning before the next audio batch is sent.
+    {
+        Fixture f(p);
+        hold(f);
+        commit(f, "middle");
+        f.sess.set_wake_continuation(true);
+        assert(f.feed(transcription("completed", "middle", "свет")).empty() && f.tx.empty());
+        commit(f, "last");
+        auto events = f.feed(transcription("completed", "last", "ярче"));
+        assert(signature(events)=="user_text_delta" && events[0].text=="Алиса, сделай свет ярче");
+        assert(count_type(f.tx,"response.create")==1);
+    }
+    // Failed or missing continuation must not turn a partial instruction into an action.
+    for (int failure=0;failure<3;++failure) {
+        Fixture f(p);
+        hold(f);
+        commit(f, "last");
+        std::vector<LiveEvent> events;
+        if (failure==0) events=f.feed(transcription("completed", "last", ""));
+        if (failure==1) events=f.feed(transcription("failed", "last", ""));
+        if (failure==2) {
+            f.tick(f.now);
+            events=f.tick(f.now+openstation::openai_rt::kTranscriptGateMs);
+        }
+        assert(signature(events)=="turn_dropped");
+        const std::vector<std::string> deleted{"last","first"};
+        assert(item_ops(f.tx,"conversation.item.delete")==deleted);
+        assert(!count_type(f.tx,"response.create") && !f.sess.response_active());
+        assert(f.feed(transcription("completed","last","запоздавшая команда")).empty());
+        f.tx.clear();
+        commit(f, "new");
+        events=f.feed(transcription("completed", "new", "Сколько времени?"));
+        assert(signature(events)=="user_text_delta" && events.front().text=="Сколько времени?");
+        assert(count_type(f.tx, "response.create")==1);
+    }
+    // Abort, replacement text, or an explicit mic reset discards the held item.
+    for (int action=0;action<4;++action) {
+        Fixture f(p);
+        hold(f);
+        if (action==0) f.sess.on_local_barge_in_played(0,0,false,f.tx);
+        if (action==1) f.sess.send_text("Погода",f.tx);
+        if (action==2) f.sess.clear_input_buffer(f.tx);
+        if (action==3) f.sess.cancel_response(f.tx);
+        assert(item_ops(f.tx,"conversation.item.delete")==std::vector<std::string>{"first"});
+        assert(count_type(f.tx,"response.create")==static_cast<size_t>(action==1));
+    }
+    // One-word commands keep their normal latency without speech evidence.
+    {
+        Fixture f(p);
+        commit(f, "short");
+        auto events = f.feed(transcription("completed", "short", "Алиса, погода"));
+        assert(signature(events)=="user_text_delta" && count_type(f.tx,"response.create")==1);
+    }
+}
+
 void test_context_restore_and_continue() {
     const std::vector<openstation::ContextTurn> history = {
         {"user", "Расскажи сказку."}, {"model", "В городе стояли четыре фонаря."},
@@ -2026,6 +2272,8 @@ int main() {
     test_inband_special_cases();
     test_classification();
     test_transcript_gate();
+    test_possible_wake_continuation();
+    test_split_wake_turn();
     test_context_restore_and_continue();
     test_completed_playback_interruption();
     test_completion_races_name_interrupt();

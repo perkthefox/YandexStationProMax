@@ -134,9 +134,11 @@ constexpr const char* kIntentionalCapabilitiesAddition =
     "\n- Интернет-радио: radio_control(play, query) вызывай ТОЛЬКО если пользователь прямо сказал слово «радио» или назвал конкретную радиостанцию; НЕ используй radio_control для обычной музыки, жанров или подборок вроде «детская музыка» (для них используй music_control). "
     "next/prev переключают станции, stop останавливает радио, open открывает его экран.\n"
     "- Home Assistant: сначала ha_get_states для реальных устройств и состояний, затем ha_call_service для управления. "
+    "Для вопросов за период («сколько было ночью», «потребление за вчера/месяц», «минимум/максимум») вызывай ha_get_history или ha_get_statistics. "
+    "Для умного дома Яндекса сначала yandex_iot_devices, затем yandex_iot_control по идентификаторам доступных устройств, групп или сценариев. "
     "Локальные сценарии колонки («Дом»): smart_home_scene(action='run', name='...'). "
     "СЦЕНАРИИ БЕЗ ПРЕФИКСА: если пользователь говорит фразу сценария напрямую без слов «выполни сценарий» (например: «Спокойной ночи», «Доброй ночи», «Я дома», «Я ухожу», «Доброе утро», «Кино» или название любой сцены/скрипта), СРАЗУ проверь и запусти соответствующий локальный сценарий (smart_home_scene) и/или сцену/скрипт Home Assistant (ha_get_states -> ha_call_service для scene/script). При «Спокойной ночи» или запуске сценария ответь максимально кратко (например, «Спокойной ночи» или «Готово») и НЕ задавай никаких вопросов для продолжения — колонка сразу уснёт.\n"
-    "Встроенный Zigbee: zigbee_list_devices, zigbee_control и zigbee_permit_join для сопряжения.\n"
+    "Встроенный Zigbee: zigbee_list_devices, zigbee_control, zigbee_rename_device (переименование и назначение комнаты) и zigbee_permit_join для сопряжения.\n"
     "Для цветного света Zigbee выбери устройство с supportsColor и передай command=color и rgb в формате #RRGGBB. "
     "Для тёплого или холодного белого используй color_temp на устройствах с supportsColorTemp. "
     "Если имя неоднозначно, уточни устройство.\n"
@@ -151,19 +153,21 @@ constexpr const char* kLookAtScreenPromptAddition =
 
 const std::set<std::string> kAddedToolNames = {
     "radio_control", "ha_get_states", "ha_call_service", "smart_home_scene",
+        "ha_get_history", "ha_get_statistics", "yandex_iot_devices", "yandex_iot_control",
+        "zigbee_rename_device", "run_agent", "agent_status", "agent_stop",
     "zigbee_list_devices", "zigbee_control", "zigbee_permit_join",
     "look_at_screen", "new_year_mood", "set_alarm", "play_video"
 };
 
 constexpr const char* kPlayVideoInlineAddition = "видео и YouTube на ТВ (play_video), ";
 constexpr const char* kPlayVideoPromptAddition =
-    "- Видео и YouTube (play_video): если пользователь просит включить, запустить, поставить, показать или найти видео, ролик, клип, стрим, мультик или запрос на YouTube / SmartTube (например: «включи видео про космос», «включи на ютубе клип Daft Punk», «найди видео обзор...»), ВСЕГДА вызывай play_video(query=\"...\", action=\"play\" или \"search\"), а НЕ просто manage_apps(launch) — play_video сразу находит нужный ролик и включает его воспроизведение на экране ТВ.\n";
+    "- Видео и YouTube (play_video): для «включи видео» используй play, для «найди» — search. При запросе YouTube станция сама подбирает установленный SmartTube. Не диктуй выдуманную ссылку. Если stage=search_opened, открыт только поиск. Подтверждай конкретный ролик только при playbackVerified=true. Не повторяй запуск без просьбы. Для паузы и перемотки на экране используй manage_apps. Для вопросов о содержимом используй inspect.\n";
 
 constexpr const char* kNewYearPromptAddition =
     "- Новогоднее настроение (new_year_mood): если пользователь просит включить/выключить новогоднее настроение, снег на экране или праздничную атмосферу — вызывай new_year_mood(enabled=true/false, with_music=true), включай праздничный снег и создавай тёплую новогоднюю атмосферу (поздравление, история или зимний факт + музыка).\n";
 
 constexpr const char* kAlarmAndSilentPromptAddition =
-    "\n- Будильники (set_alarm, manage_timer): set_alarm(hour, minute, label, music_query, days_csv, morning) ставит будильник в формате 24ч; если просят разбудить музыкой или радио, передай запрос в music_query (например 'моя волна', 'спокойная волна', 'радио Европа Плюс', исполнитель или жанр). Для списка или отмены будильников используй manage_timer(action='list'/'cancel').\n"
+    "\n- Будильники и таймер сна (set_alarm, manage_timer): set_alarm(hour, minute, label, music_query, days_csv, morning) ставит будильник в формате 24ч; если просят разбудить музыкой или радио, передай запрос в music_query (например 'моя волна', 'спокойная волна', 'радио Европа Плюс', исполнитель или жанр). Для списка или отмены будильников используй manage_timer(action='list'/'cancel').\n"
     "- Фоновые команды (громкость, музыка, радио, ТВ-пульт, подсветка): вызывай без вступлений и не добавляй 'Сделано' после тихого ответа.\n";
 
 std::set<std::string> checked_strings(const json::Value& values) {
@@ -231,6 +235,8 @@ void assert_catalog_contract(const json::Value& decls, bool agent,
         "find_remote", "setup_remote", "type_text", "music_control", "play_video", "manage_apps", "mqtt_publish",
         "draw_led_icon", "look_at_screen", "stop_assistant", "new_year_mood", "set_alarm",
         "radio_control", "ha_get_states", "ha_call_service", "smart_home_scene",
+        "ha_get_history", "ha_get_statistics", "yandex_iot_devices", "yandex_iot_control",
+        "zigbee_rename_device", "run_agent", "agent_status", "agent_stop",
         "zigbee_list_devices", "zigbee_control", "zigbee_permit_join"
     };
     if (agent) { expected.insert("shell_exec"); expected.insert("adb_exec"); }
@@ -247,6 +253,29 @@ void assert_catalog_contract(const json::Value& decls, bool agent,
     assert(actual == expected);
     if (plugin) assert(decls.arr_val.back().dump(-1) == stub_plugin_tool().dump(-1));
 
+    expect_properties(catalog_function(decls, "run_agent"),
+                      {{"agent","STRING"},{"goal","STRING"},{"background","BOOLEAN"}}, {"agent","goal"});
+    expect_enum(catalog_properties(catalog_function(decls, "run_agent")), "agent",
+                {"yandex_music","timers","news","adb","screen","web","home","media"});
+    expect_properties(catalog_function(decls,"yandex_iot_devices"),
+                      {{"device_id","STRING"},{"instance","STRING"}}, {});
+    expect_enum(catalog_properties(catalog_function(decls,"yandex_iot_devices")),"instance",
+                {"brightness","temperature"});
+    for (auto name : {"agent_status","agent_stop"})
+        assert(!catalog_function(decls, name).get("parameters"));
+    expect_properties(catalog_function(decls, "ha_get_history"),
+            {{"entity_id","STRING"},{"start_time","STRING"},{"end_time","STRING"},{"max_points","INTEGER"}}, {"entity_id"});
+    expect_properties(catalog_function(decls, "ha_get_statistics"),
+            {{"entity_id","STRING"},{"start_time","STRING"},{"end_time","STRING"},{"period","STRING"}}, {"entity_id"});
+    expect_properties(catalog_function(decls, "zigbee_rename_device"),
+            {{"device","STRING"},{"name","STRING"},{"room","STRING"}}, {"device"});
+    expect_properties(catalog_function(decls, "yandex_iot_control"),
+            {{"device_id","STRING"},{"scenario_id","STRING"},{"command","STRING"},{"value","NUMBER"},
+             {"group_id","STRING"},{"device_ids","ARRAY"},{"instance","STRING"},{"setting","STRING"}}, {});
+    expect_enum(catalog_properties(catalog_function(decls, "yandex_iot_control")), "command",
+                {"on","off","brightness","temperature","range","mode","toggle","color","color_temp","color_scene","scenario"});
+    expect_enum(catalog_properties(catalog_function(decls, "manage_timer")), "mode",
+                {"alert","stop_music","sleep"});
     const auto& radio = catalog_function(decls, "radio_control");
     expect_properties(radio, {{"action", "STRING"}, {"query", "STRING"}, {"url", "STRING"},
                             {"open_ui", "BOOLEAN"}}, {"action"});
@@ -337,6 +366,29 @@ json::Value project_known_additions(json::Value fresh) {
     }
     auto& text = fresh["setup"]["systemInstruction"]["parts"].arr_val[0]["text"];
     std::string prompt = text.as_str();
+    auto remove_expansion = [&](const std::string& begin, const std::string& end,
+                                std::initializer_list<const char*> expected) {
+        const auto first = prompt.find(begin);
+        assert(first != std::string::npos);
+        const auto last = prompt.find(end, first + begin.size());
+        assert(last != std::string::npos);
+        const auto addition = prompt.substr(first,last-first);
+        for (auto word : expected) assert(addition.find(word) != std::string::npos);
+        prompt.erase(first,last-first);
+    };
+    remove_expansion(" ТАЙМЕР СНА:", "\n- Фоновые команды", {"stop_music","sleep","manage_timer"});
+    remove_expansion("- ОРКЕСТРАТОР АГЕНТОВ АКТИВЕН", "agent_stop.\n",
+                     {"agent='timers'","agent='home'","agent='media'","agent_status"});
+    prompt.erase(prompt.find("agent_stop.\n"),std::string("agent_stop.\n").size());
+    const auto dialogue = prompt.find("- После законченного ответа");
+    remove_expansion("- После законченного ответа", "\n- Визуализация задач",
+                     {"коротким вопросом","после выполнения всех действий","next/prev"});
+    constexpr const char* old_dialogue =
+        "- Адаптивный режим диалога: если пользователь дал конкретную команду (громкость, блютуз, таймер, будильник, выключение ТВ, запуск приложения): "
+        "сначала обязательно вызови инструмент, затем кратко и естественно подтверди голосом (например: «Сделано», «Таймер на 5 минут запущен») и НЕ задавай лишних вопросов — сессия микрофона автоматически завершится сама. "
+        "Исключение: при переключении трека (music_control next/prev) НЕ произноси вообще ничего и завершай ход молча. "
+        "Если же пользователь просто разговаривает, задаёт вопросы, рассуждает или просит что-то рассказать — отвечай развёрнуто, поддерживай беседу и продолжай живой диалог.";
+    prompt.insert(dialogue, old_dialogue);
     const auto at = prompt.find(kIntentionalCapabilitiesAddition);
     assert(at != std::string::npos);
     prompt.erase(at, std::string(kIntentionalCapabilitiesAddition).size());
@@ -432,13 +484,27 @@ json::Value project_known_additions(json::Value fresh) {
             }
             if (name == "manage_apps") {
                 auto& props = fn["parameters"]["properties"];
-                for (const char* action : {"open","play","search","inspect","select","type","key"})
+                for (const char* action : {"open","play","search","inspect","select","focus","type","key","media_status","pause","resume","stop","next","previous","seek"})
                     remove_enum_id(props["action"], action);
-                for (const char* p : {"key","query","title","image"}) assert(props.obj_val.erase(p) == 1);
+                assert(props["element"]["type"].as_str() == "STRING");
+                for (const char* p : {"key","query","title","image","seconds","relative","element"}) assert(props.obj_val.erase(p) == 1);
                 props["app"]["description"] = json::Value::make_str("App display name or Android package name (for launch or close)");
                 fn["description"] = json::Value::make_str("List installed TV apps, launch an app, force-close an app, or open a URL on the connected TV.");
             }
+            if (name == "get_weather") {
+                auto& days = fn["parameters"]["properties"]["days"]["description"];
+                assert(days.as_str() == "Forecast days 1..5 (default 3)");
+                days = json::Value::make_str("Forecast days 1..3 (default 3)");
+            }
             if (name == "manage_timer") {
+                auto& props = fn["parameters"]["properties"];
+                assert(props["minutes"]["type"].as_str() == "INTEGER");
+                for (auto field : {"at_time","plugin_action","mode"}) assert(props[field]["type"].as_str() == "STRING");
+                for (auto field : {"minutes","at_time","plugin_action","mode"}) assert(props.obj_val.erase(field)==1);
+                assert(fn["description"].as_str().find("stop_music") != std::string::npos);
+                fn["description"] = json::Value::make_str("Set, list, or cancel audible + LED countdown timers/reminders on the speaker.");
+                props["label"]["description"] = json::Value::make_str("Optional timer label e.g. Пельмени, Чай");
+                props["target"]["description"] = json::Value::make_str("When action='cancel': timer id, label, or 'all'");
                 auto& action = fn["parameters"]["properties"]["action"];
                 remove_enum_id(action, "stop");
                 action["description"] = json::Value::make_str("Timer action");
@@ -558,7 +624,7 @@ int main(int argc, char** argv) {
             }
         }
         const json::Value fresh = new_setup(v.cfg, v.announcement, v.manual_activity, plugin_tools);
-        std::string expected_model = v.cfg.gemini_model.empty() ? "gemini-3.8-live" : v.cfg.gemini_model;
+        std::string expected_model = v.cfg.gemini_model.empty() ? "gemini-4-live" : v.cfg.gemini_model;
         if (expected_model.rfind("models/", 0) != 0) expected_model = "models/" + expected_model;
         legacy["setup"]["model"] = json::Value::make_str(expected_model);
         const auto actual_catalog = build_tool_decls(v.cfg, "gemini", plugin_tools);
@@ -594,12 +660,12 @@ int main(int argc, char** argv) {
         const json::Value fresh = new_setup(fixed, false, false, json::Value::make_arr());
         assert(fresh.is_obj() && fresh.obj_val.size() == 1 && fresh.get("setup") && fresh.get("setup")->is_obj());
         const json::Value* s = fresh.get("setup");
-        assert(s->get("model")->as_str() == "models/gemini-3.8-live");
+        assert(s->get("model")->as_str() == "models/gemini-4-live");
         assert(s->get("tools")->is_arr() && s->get("tools")->arr_val.size() == 2); // googleSearch + functionDeclarations
         assert(s->get("tools")->arr_val[0].get("googleSearch"));
         assert(s->get("realtimeInputConfig")->get("automaticActivityDetection")->get("silenceDurationMs")->as_int() == 1250);
         const std::vector<std::string> names = decl_names(*s);
-        assert(names.size() == 46); // Legacy 35 + radio/HA/smart_home_scene/Zigbee/look_at_screen/new_year_mood/set_alarm/play_video
+        assert(names.size() == 54); // 35 original tools plus 19 reviewed additions
         assert(names.front() == "web_search" && names.back() == "zigbee_permit_join");
         assert(has(names, "shell_exec") && has(names, "adb_exec") && has(names, "set_assistant_voice"));
         assert(has(names, "set_alarm") && has(names, "new_year_mood") && has(names, "smart_home_scene") && has(names, "play_video"));
@@ -626,13 +692,13 @@ int main(int argc, char** argv) {
         const json::Value* s2 = f2.get("setup");
         assert(s2->get("tools")->arr_val.size() == 1 && s2->get("tools")->arr_val[0].get("functionDeclarations"));
         const std::vector<std::string> names2 = decl_names(*s2);
-        assert(names2.size() == 44 && !has(names2, "shell_exec") && !has(names2, "adb_exec"));
+        assert(names2.size() == 52 && !has(names2, "shell_exec") && !has(names2, "adb_exec"));
         assert(s2->get("realtimeInputConfig")->get("automaticActivityDetection")->get("silenceDurationMs")->as_int() == 1250);
 
         // Plugin tools are appended after the full built-in union, verbatim
         const json::Value f3 = new_setup(fixed, false, false, [&] { json::Value a = json::Value::make_arr(); a.push(stub_plugin_tool()); return a; }());
         const std::vector<std::string> names3 = decl_names(*f3.get("setup"));
-        assert(names3.size() == 47 && names3.back() == "plugin_my_tool");
+        assert(names3.size() == 55 && names3.back() == "plugin_my_tool");
 
         // Provider switch: only set_assistant_voice differs (10 OpenAI ids, table description).
         const json::Value g_decls = build_tool_decls(fixed, "gemini", json::Value::make_arr());
@@ -653,7 +719,7 @@ int main(int argc, char** argv) {
         assert(new_setup(prefixed_model, false, false, json::Value::make_arr()).get("setup")->get("model")->as_str()
                == "models/gemini-2.5-flash-native-audio-preview");
         assert(new_setup(empty_model, false, false, json::Value::make_arr()).get("setup")->get("model")->as_str()
-               == "models/gemini-3.8-live");
+               == "models/gemini-4-live");
         size_t voice_idx = g_decls.arr_val.size();
         for (size_t i = 0; i < g_decls.arr_val.size(); ++i) {
             if (g_decls.arr_val[i].get("name")->as_str() == "set_assistant_voice") voice_idx = i;

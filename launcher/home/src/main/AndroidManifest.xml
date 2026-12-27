@@ -1,0 +1,63 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <permission
+        android:name="com.perkthefox.station.permission.REPLY_VISIBILITY"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
+        <package android:name="com.openstation.launcher" />
+        <package android:name="com.perkthefox.station.live" />
+        <package android:name="com.yandex.io.sdk" />
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/privacy"
+        android:icon="@drawable/home_mark"
+        android:banner="@drawable/home_mark"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/localhost"
+        android:theme="@style/StationHome">
+        <activity
+            android:name="com.openstation.launcher.StationHomeActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.openstation.launcher.StationLibraryActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.perkthefox.station.home.library"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape" />
+        <receiver
+            android:name="com.openstation.launcher.HouseSchemeReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

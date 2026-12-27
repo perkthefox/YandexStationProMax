@@ -1,10 +1,52 @@
 #include "system/apps_catalog_policy.hpp"
+#include "system/tv_app_search.hpp"
 
 #include <cassert>
 
 int main() {
     using namespace openstation;
 
+    for (auto app : {"com.perkthefox.station.home","com.perkthefox.station.overlay","com.yandex.io.sdk"})
+        assert(is_protected_app_package(app));
+    assert(tvapp::section_for("Открой умный дом") == "home");
+    assert(tvapp::section_for("маркет") == "market");
+    assert(tvapp::section_for("открой радио") == "radio");
+    assert(tvapp::section_for("настройки станции") == "settings");
+    assert(tvapp::section_for("открой виджеты") == "widgets");
+    assert(tvapp::section_for("настройки виджетов") == "widgets");
+    assert(tvapp::section_for("пульт") == "remote");
+    auto installed = json::Value::make_obj();
+    installed["package"] = json::Value::make_str("org.smarttube.stable");
+    installed["label"] = json::Value::make_str("SmartTube");
+    auto item = json::Value::make_obj();
+    item["id"] = json::Value::make_str("com.other.tube");
+    item["name"] = json::Value::make_str("SmartTube Classic");
+    item["group"] = json::Value::make_str("YouTube");
+    item["description"] = json::Value::make_str("Do not return control text to a model.");
+    for (auto spoken : {"смарт тюб", "ютуб", "smarttub", "приложение для YouTube", "smarttube",
+                        "где посмотреть ролик?", "смарт тюб для телевизора", "видео на ютюбе?"}) {
+        tvapp::AppSearch search(spoken);
+        search.add(installed,false);
+        search.add(item,true);
+        const auto hits = search.finish();
+        assert(!hits.arr_val.empty() && hits.arr_val.front().get("installed")->as_bool());
+        assert(hits.dump(-1).find("Do not return") == std::string::npos);
+    }
+    {
+        const auto builtin = merge_forced_station_apps(json::Value::make_arr());
+        tvapp::AppSearch songs("через что слушать песни?");
+        tvapp::AppSearch market("где скачать приложение");
+        for (const auto& app : builtin.arr_val) { songs.add(app,false); market.add(app,false); }
+        assert(songs.finish().arr_val.size() == 1 && songs.finish().arr_val[0].get("package")->as_str() == kVirtualMusicPkg);
+        assert(market.finish().arr_val.size() == 1 && market.finish().arr_val[0].get("package")->as_str() == kVirtualMarketPkg);
+    }
+    tvapp::AppSearch movies("где смотреть фильмы");
+    installed["package"] = json::Value::make_str("top.rootu.bylumpa");
+    movies.add(installed,false);
+    assert(movies.finish().arr_val.size() == 1);
+    tvapp::AppSearch not_found("погодный радар");
+    not_found.add(item,true);
+    assert(not_found.finish().arr_val.empty());
     // 1. Forced market + music entries are always injected first even when cache is empty
     {
         const json::Value merged = merge_forced_station_apps(json::Value::make_arr());

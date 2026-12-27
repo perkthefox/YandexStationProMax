@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assistant/video_request.hpp"
 #include "system/alert_request.hpp"
 #include <charconv>
 #include <string>
@@ -266,30 +267,11 @@ inline QuickAction quick_command_from_transcript(std::string_view transcript) {
     }
     if (const int seconds = quick_seek_seconds(transcript); seconds != 0)
         return {QuickCommand::Seek, seconds, {}};
-    auto query = transcript;
-    const bool play_video = take_prefix(query, "включи ") || take_prefix(query, "поставь ") ||
-                            take_prefix(query, "запусти ") || take_prefix(query, "покажи ");
-    if (play_video || take_prefix(query, "найди ") || take_prefix(query, "поищи ")) {
-        const bool youtube = take_prefix(query, "на ютубе ") || take_prefix(query, "на ютюбе ") ||
-            take_prefix(query, "на ютуби ") || take_prefix(query, "на youtube ") ||
-            take_prefix(query, "в ютубе ") || take_prefix(query, "в youtube ") ||
-            take_suffix(query, " на ютубе") || take_suffix(query, " на ютюбе") ||
-            take_suffix(query, " на youtube") || take_suffix(query, " в ютубе") || take_suffix(query, " в youtube");
-        const bool explicit_video = take_prefix(query, "видео ") || take_prefix(query, "ролик ") ||
-            take_prefix(query, "видос ") || take_prefix(query, "клип на ютубе ");
-        if (youtube || explicit_video) {
-            if (explicit_video) {
-                // Strip optional trailing "на ютубе" if both "видео ..." and "на ютубе" were spoken.
-                if (!take_suffix(query, " на ютубе") && !take_suffix(query, " на ютюбе") &&
-                    !take_suffix(query, " на youtube") && !take_suffix(query, " в ютубе")) {
-                    take_suffix(query, " в youtube");
-                }
-            }
-            if (!quick_single_target(query, 240)) return {};
-            return {play_video ? QuickCommand::YouTube : QuickCommand::YouTubeSearch, 0, std::string(query)};
-        }
+    if (auto video = parse_video_request(transcript, ""); video) {
+        return {video.play() ? QuickCommand::YouTube : QuickCommand::YouTubeSearch,
+                0, std::move(video.query)};
     }
-    query = transcript;
+    auto query = transcript;
     if ((take_prefix(query, "включи радио ") || take_prefix(query, "поставь радио ") ||
          take_prefix(query, "вруби радио ")) && quick_single_target(query, 120)) {
         return {QuickCommand::RadioPlay, 0, std::string(query)};

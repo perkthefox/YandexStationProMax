@@ -1,4 +1,7 @@
 #include "hw/screen_animation_policy.hpp"
+#include "hw/native_clock_handoff.hpp"
+#include "hw/matrix_tick.hpp"
+#include "hw/matrix_guard.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -23,7 +26,297 @@ static void print_face_ascii(const char* label, const std::array<openstation::Ma
 }
 
 int main() {
+    assert(openstation::static_sleep_digits(true, "yandex1"));
+    assert(!openstation::static_sleep_digits(false, "yandex1"));
+    assert(!openstation::static_sleep_digits(true, "matrix"));
     using namespace openstation;
+
+    assert(show_track_banner(false,"clock",false,false,false));
+    assert(!show_track_banner(true,"clock",false,false,false));
+    assert(!show_track_banner(false,"off",false,false,false));
+    assert(!show_track_banner(false,"clock",true,false,false));
+    assert(!show_track_banner(false,"clock",false,true,false));
+    assert(!show_track_banner(false,"clock",false,false,true));
+
+    {
+        // Front panel sampled at 23:20 on Max. Only the colon may blink.
+        const char* rows[] = {
+            ".###...###.....###...###.",
+            "#...#.#...#...#...#.#...#",
+            "....#.....#.......#.#...#",
+            "....#.....#.......#.#...#",
+            "..##...###......##..#...#",
+            ".#........#....#....#...#",
+            "#.........#...#.....#...#",
+            "#.....#...#...#.....#...#",
+            "#####..###....#####..###."
+        };
+        NativeClockHandoff policy;
+        NativeClockHandoff::Frame actual{};
+        std::vector<uint8_t> local(actual.size(), 0);
+        for (int y=0; y<9; ++y) for (int x=0; x<25; ++x) if (rows[y][x]=='#') {
+            const int index = ((y+3)*25+x)*3;
+            std::fill_n(local.data()+index,3,145);
+            std::fill_n(actual.data()+index,3,255);
+        }
+        std::fill_n(local.data()+(5*25+12)*3,3,77);
+        std::fill_n(local.data()+(9*25+12)*3,3,77);
+        assert(NativeClockHandoff::matches(actual,local));
+        // The SDK can blink the colon independently. Both phases must
+        // be removable without accepting a white notification as a clock.
+        assert(MatrixGuard::is_clock(actual.data()));
+        auto blink = actual;
+        std::fill_n(blink.data()+(5*25+12)*3,3,255);
+        std::fill_n(blink.data()+(9*25+12)*3,3,255);
+        assert(MatrixGuard::is_clock(blink.data()));
+        std::fill_n(blink.data()+(9*25+11)*3,3,255);
+        assert(!MatrixGuard::is_clock(blink.data())); // foreign pixel in gutter
+        auto notice = actual;
+        for (int y=3; y<12; ++y) std::fill_n(notice.data()+y*25*3,5*3,0);
+        assert(!MatrixGuard::is_clock(notice.data()));
+        // A flat spectrum is restored on the same publication, even when
+        // the clock arrived without a colon. An unrelated overlay is left.
+        AlarmOutput alarm;
+        MatrixGuard guard(alarm);
+        std::vector<uint8_t> flat(actual.size(),25);
+        auto mapped = actual;
+        assert(guard.publish(mapped.data(),flat));
+        guard.pause();
+        assert(std::equal(mapped.begin(),mapped.end(),flat.begin()));
+        mapped = notice;
+        assert(guard.publish(mapped.data(),flat));
+        guard.stop();
+        assert(mapped == notice && guard.repairs() == 1);
+        auto same = std::vector<uint8_t>(actual.begin(),actual.end());
+        int reads=0;
+        auto read = [&](NativeClockHandoff::Frame& out) { ++reads; out=actual; return true; };
+        // No handover to our own frame, a transitional image or another scene.
+        assert(!policy.defer(true,true,0,local,same,read));
+        assert(!policy.defer(true,false,.1,local,local,read));
+        assert(policy.defer(true,true,.2,local,local,read));
+        assert(policy.defer(true,true,.21,local,local,read) && reads==2);
+        assert(!policy.defer(false,true,.22,local,local,read));
+        assert(policy.defer(true,true,.6,local,local,read));
+        // A minute rollover lets a slightly later native tick arrive. If
+        // nothing updates, the stale time must never persist indefinitely.
+        assert(policy.defer(true,false,1.0,local,local,read));
+        actual[0] = 255;
+        assert(policy.defer(true,true,1.3,local,local,read));
+        assert(!policy.defer(true,true,2.4,local,local,read));
+        assert(!policy.defer(true,true,2.6,local,local,read));
+        actual[0] = 0;
+        assert(policy.defer(true,true,2.7,local,local,read));
+        assert(!policy.defer(true,true,3.0,local,local,[](auto&) { return false; }));
+        assert(!policy.defer(true,true,3.5,local,local,read));
+        assert(policy.defer(true,true,8.1,local,local,read));
+        // After the wheel borrows the panel, a matching factory clock is
+        // still the owner, even though no reads took place for 2.2 seconds.
+        assert(policy.defer(true,true,10.3,local,same,read));
+        actual.fill(0);
+        assert(!policy.defer(true,true,12.5,local,same,read));
+        std::copy(same.begin(),same.end(),actual.begin());
+        assert(!NativeClockHandoff::matches({},local));
+        assert(!NativeClockHandoff::matches(actual,{}));
+
+        // A paused or flat spectrum is byte-identical across many ticks.
+        // Simulate the shared mapping receiving the factory clock at 1 Hz.
+        LocalMatrixCache cache;
+        std::vector<uint8_t> spectrum(actual.size(), 0);
+        std::fill_n(spectrum.end() - 3 * 25, 3 * 25, 124);
+        auto device = actual;
+        std::copy(spectrum.begin(), spectrum.end(), device.begin());
+        int checks = 0, repairs = 0;
+        auto capture = [&](LocalMatrixCache::Frame& sample) {
+            ++checks;
+            sample = device;
+            return true;
+        };
+        for (int ms = 0; ms < 6000; ms += 20) {
+            const bool stolen = ms % 1000 == 420;
+            if (stolen) device = actual;
+            const bool repair = cache.needs_repair(ms, true, spectrum, capture);
+            assert(repair == stolen);
+            if (repair) {
+                ++repairs;
+                std::copy(spectrum.begin(), spectrum.end(), device.begin());
+            }
+            assert(!cache.needs_repair(ms + 1, true, spectrum, capture));
+        }
+        assert(checks == 300 && repairs == 6);
+        // Off/black is also a real scene. A failed read must never trigger
+        // blind writes or tight retries, and unrelated displays are ignored.
+        std::vector<uint8_t> dark(device.size(), 0);
+        assert(!cache.needs_repair(6000, true, dark, [](auto&) { return false; }));
+        assert(!cache.needs_repair(10999, true, dark, capture));
+        assert(!cache.needs_repair(11000, true, std::vector<uint8_t>(72,0), capture));
+        assert(checks == 300);
+        assert(cache.needs_repair(11001, true, dark, capture));
+        device.fill(0);
+        assert(!cache.needs_repair(11021, true, dark, capture));
+        checks = 0;
+        for (int ms = 12000; ms < 13000; ++ms)
+            assert(!cache.needs_repair(ms, false, dark, capture));
+        assert(checks == 10);
+        // Switching to a visualizer should not inherit the 100 ms delay.
+        device = actual;
+        assert(cache.needs_repair(13000, false, dark, capture));
+        assert(cache.needs_repair(13020, true, dark, capture));
+        assert(checks == 12);
+    }
+
+    {
+        MatrixTick tick;
+        assert(tick.next(0,20000)==20000);
+        tick.start(0);
+        assert(tick.next(0,20000)==600);
+        assert(tick.next(19900,20000)==20000);
+        // No other renderer: stop extra wake-ups after bounded acquisition.
+        assert(tick.next(1100000,1120000)==1120000);
+        tick.observed(1210000);
+        assert(tick.next(2000000,2020000)==2020000);
+        assert(tick.next(2193000,2213000)==2194000);
+        assert(tick.next(2209900,2210300)==2210000);
+        tick.observed(2210300);
+        assert(tick.next(2210301,2220000)==2220000);
+        assert(tick.next(3210000,3220000)==3210100);
+        // A missing producer must not leave the short tick active forever.
+        assert(tick.next(6200000,6220000)==6220000);
+        tick.reset();
+        assert(tick.next(1,22000)==22000);
+        tick.start(100);
+        for (int64_t now = 100; now<14000000;) {
+            const int64_t deadline = (now/20000+1)*20000;
+            const auto next = tick.next(now,deadline);
+            assert(next>now && next<=deadline);
+            const auto event = (now/1000000)*1000000+357000;
+            if (now<event && next>=event) {
+                assert(next-event <= (event < 1000000 ? 600 : 100));
+                tick.observed(next);
+            }
+            now=next;
+        }
+    }
+
+    {
+        AlarmOutput alarms;
+        MatrixGuard guard(alarms);
+        using Frame = NativeClockHandoff::Frame;
+        Frame foreign{};
+        const auto white = [&](int x, int y) {
+            for (int c=0;c<3;c++) foreign[3*(25*y+x)+c]=255;
+        };
+        for (int x : {0,4,6,10,14,18,20,24})
+            for (int y=4;y<11;y++) white(x,y);
+        white(12,5); white(12,9);
+        assert(MatrixGuard::is_clock(foreign.data()));
+        auto panel = foreign;
+        std::vector<uint8_t> spectrum(foreign.size(), 50);
+        assert(guard.publish(panel.data(), spectrum));
+        guard.pause();
+        assert(guard.repairs() == 1 && std::equal(panel.begin(), panel.end(), spectrum.begin()));
+        // Factory alarm artwork must not be overwritten. No screen access
+        // is possible after pause, stop or a rejected mapping.
+        alarms.update(AlarmOutput::Android,true);
+        panel = foreign;
+        assert(guard.publish(panel.data(), spectrum));
+        guard.pause();
+        assert(guard.repairs() == 1 && panel == foreign);
+        alarms.update(AlarmOutput::Android,false);
+        panel[12] = 100;
+        assert(!MatrixGuard::is_clock(panel.data()));
+        assert(guard.publish(panel.data(), spectrum));
+        guard.stop();
+        assert(guard.repairs() == 1 && panel[12] == 100);
+        assert(!guard.publish(nullptr, spectrum));
+        assert(!guard.publish(panel.data(), std::vector<uint8_t>(72,0)));
+        panel=foreign;
+        assert(guard.publish(panel.data(), spectrum));
+        guard.stop();
+        assert(guard.repairs() == 2);
+    }
+
+    {
+        AlarmOutput alarm;
+        MatrixGuard guard(alarm);
+        NativeClockHandoff::Frame panel{};
+        std::vector<uint8_t> dark(panel.size(),0), colour(panel.size(),30);
+        assert(guard.publish(panel.data(),dark));
+        assert(guard.publish(panel.data(),colour));
+        guard.pause();
+        assert(guard.repairs()==0);
+        // Model a pre-existing off frame while the native alarm still owns
+        // the panel. Release the alarm without another call to publish().
+        panel.fill(0);
+        alarm.update(AlarmOutput::Android,true);
+        assert(guard.publish(panel.data(),colour));
+        assert(guard.repairs()==0);
+        alarm.update(AlarmOutput::Android,false);
+        for(int i=0; i<250 && !guard.repairs(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        guard.pause();
+        assert(guard.repairs()==1 && std::equal(panel.begin(),panel.end(),colour.begin()));
+        panel.fill(0);
+        guard.stop();
+        assert(panel[0]==0 && guard.repairs()==1);
+    }
+
+    {
+        using namespace std::chrono_literals;
+        using Frame = NativeClockHandoff::Frame;
+        AlarmOutput alarm;
+        MatrixGuard guard(alarm);
+        NativeDisplayHandoff wheel;
+        Frame panel{};
+        std::vector<uint8_t> spectrum(panel.size(), 90);
+        const auto start = NativeDisplayHandoff::Time{} + 1s;
+        assert(!wheel.active(start) && !wheel.take_restore(start));
+        assert(guard.publish(panel.data(), spectrum));
+        wheel.begin(start, guard);
+        const auto checks = guard.checks();
+        panel.fill(0); // off phase of the factory animation
+        std::this_thread::sleep_for(5ms);
+        assert(guard.checks() == checks && panel == Frame{});
+        assert(wheel.deadline() == start + 2200ms);
+        wheel.begin(start + 1800ms, guard);
+        assert(wheel.active(start + 2200ms));
+        assert(wheel.active(start + 3999ms));
+        assert(!wheel.take_restore(start + 3999ms));
+        assert(!wheel.active(start + 4000ms));
+        assert(wheel.take_restore(start + 4000ms));
+        assert(!wheel.take_restore(start + 4001ms));
+        // Restore a static visualizer once the lease expires.
+        assert(guard.publish(panel.data(), spectrum));
+        guard.pause();
+        assert(std::equal(panel.begin(), panel.end(), spectrum.begin()));
+        wheel.begin(start + 5s, guard);
+        wheel.cancel(); // direct remote/voice volume, not an Android echo
+        assert(!wheel.active(start + 5100ms));
+        assert(wheel.take_restore(start + 5100ms));
+        assert(!wheel.take_restore(start + 5200ms));
+        // Overlapping Android alarm and wheel must yield until both leave.
+        // Local timers never acquire ownership from the renderer.
+        alarm.update(AlarmOutput::Local,true);
+        assert(!wheel.update_alarm(alarm.android_active(),guard));
+        assert(!wheel.active(start + 6s));
+        alarm.update(AlarmOutput::Android,true);
+        assert(wheel.update_alarm(alarm.android_active(),guard));
+        assert(!wheel.update_alarm(true,guard));
+        wheel.begin(start + 7s,guard);
+        assert(!wheel.take_restore(start + 12s));
+        assert(!wheel.volume_active(start + 12s) && wheel.active(start + 12s));
+        wheel.cancel();
+        assert(wheel.active(start + 12s)); // a remote action does not end an alarm
+        alarm.update(AlarmOutput::Android,false);
+        assert(wheel.update_alarm(alarm.android_active(),guard));
+        assert(wheel.take_restore(start + 13s));
+        assert(!wheel.take_restore(start + 13s));
+        wheel.begin(start + 14s,guard);
+        assert(wheel.update_alarm(true,guard));
+        assert(wheel.update_alarm(false,guard));
+        assert(!wheel.take_restore(start + 15s));
+        assert(wheel.take_restore(start + 16200ms));
+        guard.stop();
+    }
 
     // 1. Subpixel marquee positioning & soft edge vignette
     {

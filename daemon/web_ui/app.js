@@ -50,6 +50,8 @@
   function applyMidiUi() {
     if (isMidi) return;
     isMidi = true;
+    if ($("factoryWheel")) $("factoryWheel").hidden = true;
+    if ($("rotaryOptions")) $("rotaryOptions").hidden = false;
     document.body.classList.add("platform-midi");
     document.title = "OpenStation Midi — Панель управления";
     const brand = document.querySelector(".brand span");
@@ -100,6 +102,7 @@
     hide("haSetupCard");
     hide("haScenesCard");
     hide("yandexIotCard");
+    hide("yaHome");
     // System tab: OTA/bootanimation/IME/startup show/Wi-Fi ADB/Private DNS/Pulsar
     hide("otaCard");
     hide("btnActivateIme");
@@ -249,7 +252,7 @@
     $("astRouteHint").textContent = ({
       pc: "Быстрые команды и вопросы на домашнем ПК (голосовой ввод через облачное распознавание Gemini).",
       cloud: "Выберите модель для ответов и сохраните её ключ. Для голосовых запросов используйте Gemini или включите распознавание речи DeepSeek.",
-      chatgpt_oauth: "Экспериментальный голосовой режим по подписке ChatGPT Plus/Pro (OAuth): нативная голосовая модель OpenAI Realtime через Smart DNS, без VPN и API-ключа (при недоступности Realtime — авто-переход на Codex + озвучку).",
+      chatgpt_oauth: "Экспериментальный режим Realtime. Для входа используйте аккаунт ChatGPT Plus или Pro.",
       live: "Прямой голосовой диалог с Gemini Live без промежуточной оффлайн-модели: быстрее отклик, выше точность речи и распознавание экрана ТВ."
     })[mode] || "";
   }
@@ -811,6 +814,11 @@
     [...document.body.classList].filter((c) => c.startsWith("tab-")).forEach((c) => document.body.classList.remove(c));
     document.body.classList.add("tab-" + tabName);
     try { localStorage.setItem("os_tab", tabName); } catch {}
+    if (location.hash === "#home" && tabName !== "home") {
+      history.replaceState(null, "", location.pathname + location.search);
+    } else if (tabName === "home" && !location.hash) {
+      history.replaceState(null, "", "#home");
+    }
     panel.tab(tabName);
     window.scrollTo(0,0);
     house.tab(tabName);
@@ -845,6 +853,12 @@
     let data = null;
     try { data = await res.json(); } catch {}
     if (!res.ok) {
+      // Never pass token or provider error text through to the UI.
+      if (path.startsWith("/api/yandex-iot/")) return {
+        ok:false, status:res.status, partial:data?.partial===true,
+        tokenSet:data?.tokenSet, enabled:data?.enabled,
+        nativeEnabled:data?.nativeEnabled, source:data?.source
+      };
       if (path === "/api/ha/states" || path === "/api/ha/service") {
         if (data?.error === "unauthorized") throw new Error("Сервер отклонил токен. Проверьте адрес и введите новый токен.");
         if (data?.error === "network") throw new Error("Нет связи с Home Assistant. Проверьте адрес и дождитесь запуска сервера.");
@@ -1256,8 +1270,8 @@
 
     if (want("input") && ($("actShort") || $("rotaryInvert"))) {
       const inp = {};
-      if ($("rotaryInvert")) inp.rotaryInvert = $("rotaryInvert").checked;
-      if ($("rotaryStep")) inp.rotaryStep = parseInt($("rotaryStep").value, 10) || 1;
+      if (isMidi && $("rotaryInvert")) inp.rotaryInvert = $("rotaryInvert").checked;
+      if (isMidi && $("rotaryStep")) inp.rotaryStep = parseInt($("rotaryStep").value, 10) || 1;
       ["actShort", "actLong", "remoteShort", "remoteLong", "remoteDouble",
        "remoteLeftLong", "remoteRightLong", "remoteBackLong", "remotePlayDouble"].forEach((id) => {
         if ($(id)) {
@@ -1286,6 +1300,8 @@
         gigaAmAsrEnabled: $("astGigaAmAsrEn") ? $("astGigaAmAsrEn").checked : true,
         wakeWordEnabled: $("astWakeEn") ? $("astWakeEn").checked : true,
         quickMusicCommands: $("astQuickMusic")?.checked ?? true,
+        quickLightCommands: $("astQuickLight")?.checked ?? false,
+        fastRealtimeFollowup: $("astFastRealtimeFollowup")?.checked ?? true,
         voiceVolumeStep: Math.max(1, Math.min(30, parseInt($("astVoiceVolStep")?.value ?? "10", 10) || 10)),
         chimeEnabled: $("astChime") ? $("astChime").checked : true
       };
@@ -1618,9 +1634,8 @@
       ? (m.artist || m.sourceLabel || prefLabel(pref))
       : prefLabel(pref);
     if ($("dashSource")) {
-      $("dashSource").textContent = (isRadio || (!hasActive && pref === "radio"))
-        ? "Интернет-радио"
-        : (hasActive ? (m.sourceLabel || prefLabel(pref)) : prefLabel(pref));
+      $("dashSource").textContent = !hasActive ? "Музыка" :
+        isRadio ? "Интернет-радио" : (m.sourceLabel || prefLabel(pref));
     }
     document.querySelectorAll('[data-mini="title"]').forEach((e) => {
       e.textContent = miniTitle;
@@ -2579,6 +2594,7 @@
           $("astPcAddress").value = c.pcAddress || "";
           $("astPcModel").value = c.pcModel || "";
           if ($("astOauthRealtimeModel")) $("astOauthRealtimeModel").value = c.openaiOauthRealtimeModel || "gpt-realtime-1.5";
+          if ($("astFastRealtimeFollowup")) $("astFastRealtimeFollowup").checked = c.fastRealtimeFollowup !== false;
           if ($("astOauthVoice")) $("astOauthVoice").value = c.openaiOauthVoice || "marin";
           if ($("astOauthModel")) {
             const m = c.openaiOauthModel || "gpt-6.2-sol";
@@ -2838,6 +2854,7 @@
         if ($("astGigaEzhThrRow")) $("astGigaEzhThrRow").style.display = cfgAst.gigaEzhEnabled ? "" : "none";
         if ($("astWakeEn")) $("astWakeEn").checked = cfgAst.wakeWordEnabled !== false;
         if ($("astQuickMusic")) $("astQuickMusic").checked = cfgAst.quickMusicCommands !== false;
+        if ($("astQuickLight")) $("astQuickLight").checked = cfgAst.quickLightCommands === true;
         if ($("astVoiceVolStep")) {
           const vs = Math.max(1, Math.min(30, Number(cfgAst.voiceVolumeStep ?? 10) || 10));
           $("astVoiceVolStep").value = String(vs);
@@ -2963,6 +2980,23 @@
           .then((res) => { if (res && res.time) applyStationTimeMeta(res.time); })
           .catch(() => {});
       }
+    }
+    const display = d?.hardware?.tvDisplay;
+    const tvStatus = $("tvDisplayStatus");
+    if (tvStatus && display) {
+      const states = {
+        checking: "Проверяем HDMI…",
+        disconnected: "Кабель HDMI отключён",
+        no_signal: "Нет сигнала HDMI",
+        standby: "Телевизор в режиме ожидания",
+        other_input: "На телевизоре выбран другой источник",
+        no_reply: "Телевизор не отвечает по HDMI-CEC",
+        cec_on: "Макс выводит изображение на телевизор",
+        signal: "Сигнал HDMI активен, питание ТВ не подтверждено"
+      };
+      const label = states[display.reason] || (display.active ? "HDMI активен" : "Экран не активен");
+      if (tvStatus.textContent !== label) tvStatus.textContent = label;
+      tvStatus.hidden = false;
     }
     if (d?.audio && $("routeNow")) {
       const current = {speakers:"колонка", headphones:"джек 3,5 мм", hdmi:"телевизор по HDMI", both:"вместе"};
@@ -3497,8 +3531,8 @@
     "rotaryInvert", "rotaryStep", "locCity",
     "astEnabled", "astMode", "astRouting", "astPcAddress", "astPcModel", "astOauthRealtimeModel", "astOauthVoice", "astOauthModel", "astOauthProxy", "astVoice", "astModel", "astAgentOrchestrator", "astAgentModel",
     "astProxyHost", "astOpenAiModel", "astOpenAiTranscription", "astOpenAiProxyHost",
-    "astPrompt", "astWakeEn", "astQuickMusic", "astVoiceVolStep", "astWakeGuard", "astGigaEzhEn", "astGigaEzhThr", "astGigaAmAsrEn", "astChime", "astSearch", "astEchoGuard", "astQuietWhisper", "astSpeakerRecognition",
-    "astFollowUp", "astMaxSess", "otaAutoCheck", "otaSyncBootanim", "otaRepo", "otaBranch"
+    "astPrompt", "astWakeEn", "astQuickMusic", "astQuickLight", "astVoiceVolStep", "astWakeGuard", "astGigaEzhEn", "astGigaEzhThr", "astGigaAmAsrEn", "astChime", "astSearch", "astEchoGuard", "astQuietWhisper", "astSpeakerRecognition",
+    "astFastRealtimeFollowup", "astFollowUp", "astMaxSess", "otaAutoCheck", "otaSyncBootanim", "otaRepo", "otaBranch"
   ].forEach((id) => {
     if ($(id)) $(id).addEventListener("change", () => scheduleConfigPush(sectionForControlId(id)));
   });
@@ -3721,6 +3755,7 @@
     }
     scheduleConfigPush("assistant");
     const target = $("astChatGptOAuthFields") || $("assistantRoute");
+    window.stationUi?.reveal(target);
     let fold = target?.closest?.("details");
     while (fold) {
       fold.open = true;
@@ -5480,6 +5515,13 @@
   function buildAssistantTestBody(pid, source) {
     if (pid === "chatgpt_oauth") {
       const proxy = $("astOauthProxy")?.value.trim() || state?.config?.assistant?.openaiOauthProxy || "smart-auto";
+      // A settings test must prove the selected model answered. The
+      // onboarding wizard also supports accounts using text plus speech.
+      if (source !== "wiz") {
+        const probeVoiceModel = $("astOauthRealtimeModel")?.value ||
+          state?.config?.assistant?.openaiOauthRealtimeModel || "gpt-realtime-1.5";
+        return { probeVoiceModel };
+      }
       return { openaiOauthProxy: proxy };
     }
     const isOpenAi = pid === "openai";
@@ -5525,7 +5567,14 @@
     try {
       const r = await api("/api/assistant/test", "POST", Object.assign({ provider: pid }, body || {}));
       if (r.ok) {
-        if (pid === "chatgpt_oauth") {
+        if (pid === "chatgpt_oauth" && body?.probeVoiceModel) {
+          const match = r.realtime === true && r.model === body.probeVoiceModel;
+          if (!match) {
+            show("Сервер не подтвердил выбранную голосовую модель.", "err", true);
+            return { ...r, ok: false };
+          }
+          show(`Подключена ${r.model} · ${r.latencyMs} мс`, "ok", false);
+        } else if (pid === "chatgpt_oauth") {
           const msg = r.note
             ? `ChatGPT OAuth работает (${r.latencyMs} мс) · ${r.note}`
             : `ChatGPT Realtime работает (${r.latencyMs} мс)`;
@@ -6540,14 +6589,7 @@
     });
   }
   if ($("btnWizOtaInstall")) {
-    $("btnWizOtaInstall").addEventListener("click", async () => {
-      try {
-        otaPendingRestart = true;
-        const r = await api("/api/ota/install", "POST", { force: false });
-        if (r && r.ok === false) throw new Error(r.message || r.error || "Установка OTA отклонена");
-        showToast("Запущена установка обновления OTA...");
-      } catch (e) { otaPendingRestart = false; showToast("Ошибка установки OTA: " + e.message, true); }
-    });
+    $("btnWizOtaInstall").addEventListener("click", () => triggerOtaInstall(false, true));
   }
   if ($("btnWizRestartDaemon")) {
     $("btnWizRestartDaemon").addEventListener("click", async () => {
@@ -6686,6 +6728,7 @@
   if ($("badgeOtaUpdate")) {
     $("badgeOtaUpdate").addEventListener("click", () => {
       switchTab("system");
+      window.stationUi?.reveal($("otaCard"));
       $("otaCard")?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
   }
@@ -6704,26 +6747,49 @@
       } catch (e) { showToast("Ошибка проверки обновлений: " + e.message, true); }
     });
   }
-  async function triggerOtaInstall(force) {
-    const ver = state?.ota?.latestVersion || state?.firmwareVersion || "2.0.21";
-    const msg = force
-      ? `Скачать и переустановить OpenStation Max v${ver}? Все ваши ключи и настройки сохранятся.`
-      : `Установить обновление OpenStation Max v${ver}? Все ваши ключи и настройки сохранятся.`;
-    if (!confirm(msg)) return;
-    otaPendingRestart = true;
+  let otaInstallBusy = false;
+  async function triggerOtaInstall(force, wizard = false) {
+    if (otaInstallBusy) return;
+    otaInstallBusy = true;
     try {
+      // The form can contain an unsaved repo. Check the daemon's active
+      // channel at the point of installation, including the setup wizard.
+      const station = state || await api("/api/status");
+      const max = !isMidi && station.hasAndroid !== false && station.platform === "max";
+      const ota = max ? await api("/api/ota/status") : station.ota;
+      const upstream = max && String(ota?.repo || station.ota?.repo || station.config?.ota?.repo || "")
+        .trim().toLowerCase() === "olegu621/openstation";
+      const ver = ota?.latestVersion || station.firmwareVersion;
+      if (!wizard) {
+        const version = ver ? " v" + ver : "";
+        const msg = force
+          ? "Скачать и переустановить OpenStation Max" + version + "?"
+          : "Установить обновление OpenStation Max" + version + "?";
+        if (!confirm(msg)) return;
+      }
+      if (upstream && !confirm(
+        "Замена YandexStationProMax\n\n" +
+        "Вы выбрали исходный OpenStation из Olegu621/OPENSTATION. " +
+        "Установка заменит сборку форка. Могут перестать работать новый главный экран, " +
+        "голосовое управление и интеграция с будильниками Яндекса.\n\n" +
+        "Заменить форк и продолжить установку?"
+      )) return;
+      otaPendingRestart = true;
       const r = await api("/api/ota/install", "POST", { force: !!force });
       if (r.ok === false) otaPendingRestart = false;
       if (r.ota) applyOtaState(r.ota, state?.firmwareVersion);
-      showToast(r.message || "Запуск обновления...", !r.ok);
+      showToast(r.message || r.error || "Запуск обновления...", !r.ok);
     } catch (e) {
       otaPendingRestart = false;
       showToast("Ошибка обновления: " + e.message, true);
+    } finally {
+      otaInstallBusy = false;
     }
   }
   if ($("btnOtaInstall")) $("btnOtaInstall").addEventListener("click", () => triggerOtaInstall(false));
   if ($("btnOtaReinstall")) $("btnOtaReinstall").addEventListener("click", () => triggerOtaInstall(true));
   window.addEventListener("hashchange", () => {
+    if (location.hash === "#home") return switchTab("home");
     const hs = parseWizardHashStep();
     if (hs) openWizard(hs);
   });
@@ -6936,6 +7002,7 @@
   // ===================== Таймеры и будильники =====================
   const DAY_RU = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
   const SOUND_RU = { wave: "Моя волна", calm: "Спокойная волна", chime: "Мелодия станции", music: "Музыка / радио" };
+  window.stationUi?.alarmList(api);
   let alarmsCache = [];
   let lastTimersSig = "";
 
@@ -6983,6 +7050,7 @@
     const ring = d.ringingAlarm;
     if ($("alarmBanner")) {
       $("alarmBanner").hidden = !ring;
+      if ($("btnAlarmSnooze")) $("btnAlarmSnooze").hidden = ring?.source === "yandex";
       if (ring) {
         if (ring.isTimer) {
           $("alarmBannerTitle").textContent = "Таймер сработал";
@@ -7001,7 +7069,7 @@
     lastTimersSig = sig;
     box.innerHTML = "";
     if (!timers.length && !alarmsCache.length) {
-      box.innerHTML = '<div class="hint">Нет активных таймеров и будильников.</div>';
+      box.innerHTML = '<div class="hint">Локальных таймеров и будильников пока нет.</div>';
       return;
     }
     const row = (cls, time, sub, ctrl) => {
@@ -7086,7 +7154,10 @@
       }
     });
   }
-  if ($("btnAlarmStop")) $("btnAlarmStop").addEventListener("click", () => api("/api/alarms/stop", "POST", {}).then(() => { $("alarmBanner").hidden = true; }).catch((e) => showToast(e.message, true)));
+  if ($("btnAlarmStop")) $("btnAlarmStop").addEventListener("click", () => api("/api/alarms/stop", "POST", {}).then((r) => {
+    if (!r?.ok) { showToast("Остановка сигнала не подтверждена", true); return; }
+    $("alarmBanner").hidden = true;
+  }).catch((e) => showToast(e.message, true)));
   if ($("btnAlarmSnooze")) $("btnAlarmSnooze").addEventListener("click", () => api("/api/alarms/snooze", "POST", { minutes: 5 }).then((r) => {
     if (r && r.ok === false) { showToast(r.error || "Не удалось отложить", true); return; }
     $("alarmBanner").hidden = true;
@@ -8784,162 +8855,6 @@
     });
   }
 
-  async function loadYandexIot() {
-    if (isMidi) return;
-    const badge = $("yiotBadge");
-    const msg = $("yiotStatusMsg");
-    const grid = $("yiotDevicesGrid");
-    const scWrap = $("yiotScenarios");
-    const enEl = $("yiotEnabled");
-    const clearBtn = $("btnYiotClear");
-    if (!badge || !grid || !scWrap) return;
-    try {
-      const r = await api("/api/yandex-iot/status");
-      const hasTok = !!r.tokenSet;
-      if (enEl) enEl.checked = !!r.enabled;
-      if (clearBtn) clearBtn.hidden = !hasTok;
-      if (!hasTok) {
-        badge.textContent = "Не настроен";
-        badge.className = "badge";
-        if (msg) msg.textContent = "Введите OAuth-токен Яндекса и сохраните.";
-        grid.replaceChildren();
-        scWrap.replaceChildren();
-        return;
-      }
-      if (!r.enabled) {
-        badge.textContent = "Отключён";
-        badge.className = "badge";
-        if (msg) msg.textContent = "Токен сохранён. Включите интеграцию.";
-        grid.replaceChildren();
-        scWrap.replaceChildren();
-        return;
-      }
-      if (r.ok === false) {
-        badge.textContent = "Ошибка";
-        badge.className = "badge err";
-        if (msg) msg.textContent = r.error || "Не удалось загрузить устройства.";
-        return;
-      }
-      const devs = Array.isArray(r.devices) ? r.devices : [];
-      const scens = Array.isArray(r.scenarios) ? r.scenarios : [];
-      badge.textContent = devs.length + " устр.";
-      badge.className = "badge ok";
-      if (msg) msg.textContent = devs.length ? "" : "Устройств не найдено в аккаунте Яндекса.";
-      scWrap.replaceChildren();
-      scens.forEach((sc) => {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "chip";
-        chip.textContent = sc.name || sc.id;
-        chip.addEventListener("click", async () => {
-          try {
-            await api("/api/yandex-iot/action", "POST", { scenarioId: sc.id });
-            showToast("Сценарий «" + (sc.name || sc.id) + "» запущен");
-          } catch (e) { showToast("Яндекс IoT: " + e.message, true); }
-        });
-        scWrap.appendChild(chip);
-      });
-      grid.replaceChildren();
-      devs.forEach((d) => {
-        const box = document.createElement("div");
-        box.className = "device-card" + (d.on ? " on" : "");
-        const top = document.createElement("div");
-        top.className = "row-between";
-        const nm = document.createElement("div");
-        nm.className = "d-name";
-        nm.textContent = d.name || d.id;
-        top.appendChild(nm);
-        if (d.supportsOnOff) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn btn-sm" + (d.on ? " btn-accent" : "");
-          btn.textContent = d.on ? "Выкл" : "Вкл";
-          btn.addEventListener("click", async () => {
-            try {
-              await api("/api/yandex-iot/action", "POST", {
-                deviceId: d.id,
-                type: "devices.capabilities.on_off",
-                instance: "on",
-                value: !d.on
-              });
-              loadYandexIot();
-            } catch (e) { showToast("Яндекс IoT: " + e.message, true); }
-          });
-          top.appendChild(btn);
-        }
-        box.appendChild(top);
-        const sub = document.createElement("div");
-        sub.className = "hint";
-        sub.style.marginTop = "4px";
-        const parts = [];
-        if (d.room) parts.push(d.room);
-        if (d.supportsOnOff) parts.push(d.on ? "Вкл" : "Выкл");
-        if (d.supportsBrightness) parts.push("Яркость " + d.brightness + "%");
-        if (d.supportsTemp) parts.push(d.targetTemp + "°C");
-        sub.textContent = parts.join(" · ");
-        box.appendChild(sub);
-        if (d.supportsBrightness) {
-          const rng = document.createElement("input");
-          rng.type = "range";
-          rng.min = "1";
-          rng.max = "100";
-          rng.value = String(d.brightness || 50);
-          rng.style.width = "100%";
-          rng.style.marginTop = "8px";
-          rng.addEventListener("change", async () => {
-            try {
-              await api("/api/yandex-iot/action", "POST", {
-                deviceId: d.id,
-                type: "devices.capabilities.range",
-                instance: "brightness",
-                value: Number(rng.value)
-              });
-              loadYandexIot();
-            } catch (e) { showToast("Яндекс IoT: " + e.message, true); }
-          });
-          box.appendChild(rng);
-        }
-        grid.appendChild(box);
-      });
-    } catch (e) {
-      badge.textContent = "Ошибка";
-      badge.className = "badge err";
-      if (msg) msg.textContent = e.message || "Ошибка запроса";
-    }
-  }
-
-  function initYandexIot() {
-    if (isMidi) return;
-    if (!$("yandexIotCard")) return;
-    $("btnYiotSave")?.addEventListener("click", async () => {
-      try {
-        const tok = ($("yiotToken")?.value || "").trim();
-        const en = !!$("yiotEnabled")?.checked;
-        const body = { enabled: tok ? true : en };
-        if (tok) body.token = tok;
-        await api("/api/yandex-iot/config", "POST", body);
-        if ($("yiotToken")) $("yiotToken").value = "";
-        showToast("Настройки Яндекс Умного дома сохранены");
-        loadYandexIot();
-      } catch (e) { showToast("Яндекс IoT: " + e.message, true); }
-    });
-    $("btnYiotRefresh")?.addEventListener("click", loadYandexIot);
-    $("yiotEnabled")?.addEventListener("change", async () => {
-      try {
-        await api("/api/yandex-iot/config", "POST", { enabled: !!$("yiotEnabled").checked });
-        loadYandexIot();
-      } catch (e) { showToast("Яндекс IoT: " + e.message, true); }
-    });
-    $("btnYiotClear")?.addEventListener("click", async () => {
-      if (!confirm("Удалить API-токен Яндекс Умного дома?")) return;
-      try {
-        await api("/api/yandex-iot/config", "POST", { clearToken: true });
-        showToast("Токен удалён");
-        loadYandexIot();
-      } catch (e) { showToast("Яндекс IoT: " + e.message, true); }
-    });
-  }
-
   async function loadCustomBgStatus() {
     if (isMidi) return;
     const badge = $("customBgBadge");
@@ -9025,9 +8940,14 @@
   }
 
   const house = window.createHouse({api,showToast,haCall,loadHome});
+  const yandexHome = window.createYandexHouse({api, showToast,
+    openHome: () => switchTab("home"),
+    openSettings: () => window.revealSetting("yandexIotCard")
+  });
+  window.stationUi.viewChanged = (tab,index) => yandexHome.view(tab,index,isMidi);
   const panel = window.createStationPanel({api,switchTab,showToast,pushSystemVolume,loadApps,safeMediaUrl});
   async function init() {
-    initYandexIot();
+
     initCustomBg();
     let savedTab = null;
     try { savedTab = localStorage.getItem("os_tab"); } catch {}
@@ -9042,7 +8962,8 @@
       setConn(false);
       showToast("Нет связи со станцией, переподключение...", true);
     }
-    switchTab((openSpotifyFromLink || openSoundCloudFromLink || openRadioFromLink) ? "music" : (savedTab || "overview"));
+    yandexHome.configure(status?.config?.yandexIot);
+    switchTab(location.hash === "#home" ? "home" : (openSpotifyFromLink || openSoundCloudFromLink || openRadioFromLink) ? "music" : (savedTab || "overview"));
     if (status) {
       const hs = isMidi ? null : parseWizardHashStep();
       if (!isMidi && (hs || isPostOtaValid(status) || (status.config?.setupCompleted === false && !sessionStorage.getItem("os_wiz_dismissed")))) {
@@ -9051,7 +8972,7 @@
       if (!isMidi) loadApps();
       syncMusicProvider();
       if (!isMidi) {
-        loadYandexIot();
+
         loadCustomBgStatus();
         refreshGigaAmAsrStatus();
       }

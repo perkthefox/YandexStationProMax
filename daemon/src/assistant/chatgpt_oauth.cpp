@@ -221,10 +221,37 @@ bool realtime_model_allowed(const std::string& model) {
            model == "gpt-realtime-mini" || model == "gpt-realtime";
 }
 
+bool realtime_probe_model_allowed(const std::string& model) {
+    return realtime_model_allowed(model) || model == "gpt-live-1.1" || model == "gpt-live-1.2";
+}
+
 std::string canonical_realtime_model(const std::string& model) {
     const std::string m = trim_copy(model);
     if (realtime_model_allowed(m)) return m;
     return kDefaultRealtimeModel;
+}
+
+std::vector<std::string> realtime_model_attempts(const std::string& requested, bool strict) {
+    if (strict) {
+        if (!realtime_probe_model_allowed(requested)) return {};
+        return {requested};
+    }
+    std::vector<std::string> attempts{canonical_realtime_model(requested)};
+    if (attempts.front() != kDefaultRealtimeModel) attempts.emplace_back(kDefaultRealtimeModel);
+    attempts.emplace_back(); // Let the server choose its default with {}.
+    return attempts;
+}
+
+bool resolve_realtime_mint_model(const std::string& attempted, const std::string& server_model,
+                                 bool strict, std::string& effective) {
+    effective.clear();
+    if (strict && (!realtime_probe_model_allowed(attempted) ||
+                   (!server_model.empty() && server_model != attempted))) return false;
+    effective = server_model;
+    // Unknown model on a strict probe needs WebSocket confirmation. In normal
+    // operation choose an explicit WS target; {} did not request the first model.
+    if (!strict && effective.empty()) effective = attempted.empty() ? kDefaultRealtimeModel : attempted;
+    return true;
 }
 
 std::string canonical_realtime_voice(const std::string& voice) {
@@ -431,12 +458,14 @@ bool parse_codex_sse(const std::string& sse_body, CodexTurnResult& out) {
     return out.error.empty() && (out.completed || !out.text.empty() || !out.tool_calls.empty());
 }
 
-json::Value build_realtime_client_secret_body(const std::string& model, const std::string& voice) {
+json::Value build_realtime_client_secret_body(const std::string& model, const std::string& voice,
+                                               bool strict_model) {
     using json::Value;
+    if (strict_model && !realtime_probe_model_allowed(model)) return Value::make_null();
     Value body = Value::make_obj();
     Value sess = Value::make_obj();
     sess["type"] = Value::make_str("realtime");
-    if (!model.empty()) sess["model"] = Value::make_str(canonical_realtime_model(model));
+    if (!model.empty()) sess["model"] = Value::make_str(strict_model ? model : canonical_realtime_model(model));
     if (!voice.empty()) {
         Value audio = Value::make_obj();
         Value out = Value::make_obj();
@@ -468,8 +497,9 @@ bool parse_realtime_client_secret_response(const std::string& body,
     }
     if (const auto* sess = v.get("session"); sess && sess->is_obj()) {
         if (const auto* m = sess->get("model"); m && m->is_str()) out_model = m->as_str();
-    } else if (const auto* m = v.get("model"); m && m->is_str()) {
-        out_model = m->as_str();
+    }
+    if (out_model.empty()) {
+        if (const auto* m = v.get("model"); m && m->is_str()) out_model = m->as_str();
     }
     return !out_value.empty();
 }
@@ -733,7 +763,8 @@ bool ChatGptOAuthManager::perform_post(const std::string& url,
                                        const std::atomic<bool>* abort_req,
                                        int& out_status,
                                        std::string& out_body,
-                                       std::string& out_err) {
+                                       std::string& out_err,
+                                       bool single_attempt) {
     out_status = 0;
     out_body.clear();
     out_err.clear();
@@ -765,6 +796,14 @@ bool ChatGptOAuthManager::perform_post(const std::string& url,
         if (abort_req && abort_req->load()) {
             out_err = "Отменено";
             return false;
+        }
+        if (single_attempt) {
+            // Return the first HTTP verdict, including 403, without retrying
+            // another route or changing the normal route cache.
+            out_status = resp.status_code;
+            if (!resp.ok || out_status <= 0) return false;
+            out_body = std::move(resp.body);
+            return true;
         }
         if (resp.ok && resp.status_code > 0) {
             const bool is_cf_block =
@@ -1258,13 +1297,19 @@ bool ChatGptOAuthManager::mint_realtime_ephemeral_key(const std::string& request
                                                       std::string& out_effective_model,
                                                       std::vector<std::string>& out_connect_hosts,
                                                       std::string& out_err,
-                                                      const std::atomic<bool>* abort_req) {
+                                                      const std::atomic<bool>* abort_req,
+                                                      bool strict_model) {
+    const auto models = realtime_model_attempts(requested_model, strict_model);
     out_key.clear();
-    out_effective_model = canonical_realtime_model(requested_model);
+    out_effective_model.clear();
     out_connect_hosts.clear();
     out_err.clear();
 
-    {
+    if (models.empty()) {
+        out_err = "invalid_model";
+        return false;
+    }
+    if (!strict_model) {
         std::lock_guard<std::mutex> lk(mu_);
         if (realtime_unavail_until_ > steady_now_s()) {
             out_err = realtime_hint_.empty() ? "Realtime voice временно в режиме Codex fallback" : realtime_hint_;
@@ -1273,56 +1318,70 @@ bool ChatGptOAuthManager::mint_realtime_ephemeral_key(const std::string& request
     }
 
     const std::string clean_voice = canonical_realtime_voice(voice);
-    const std::vector<std::string> payload_attempts = {
-        build_realtime_client_secret_body(out_effective_model, clean_voice).dump(-1),
-        build_realtime_client_secret_body("gpt-realtime-1.5", clean_voice).dump(-1),
-        "{}"
-    };
-
-    for (size_t p_idx = 0; p_idx < payload_attempts.size(); ++p_idx) {
-        if (p_idx == 1 && out_effective_model == "gpt-realtime-1.5") continue;
-        for (int attempt = 0; attempt < 2; ++attempt) {
+    for (size_t i = 0; i < models.size(); ++i) {
+        const auto& model = models[i];
+        const std::string payload = model.empty() ? "{}" :
+            build_realtime_client_secret_body(model, clean_voice, strict_model).dump(-1);
+        for (int attempt = 0; attempt < (strict_model ? 1 : 2); ++attempt) {
             std::string tok, acc;
-            if (!ensure_valid_access_token(proxy_mode, tok, acc, out_err, attempt == 1, abort_req)) {
+            if (strict_model) {
+                // Refreshing credentials also resets Realtime availability.
+                // A diagnostic must not refresh or otherwise alter the login.
+                std::lock_guard<std::mutex> lk(mu_);
+                if (tokens_.access_token.empty() || (tokens_.expires_at && tokens_.expires_at <= epoch_now())) {
+                    out_err = "auth_required";
+                    return false;
+                }
+                tok = tokens_.access_token;
+                acc = tokens_.account_id;
+            } else if (!ensure_valid_access_token(proxy_mode, tok, acc, out_err, attempt == 1, abort_req)) {
                 return false;
             }
             int status = 0;
             std::string resp_body;
             if (!perform_post(kCodexRealtimeClientSecretsUrl, "api.openai.com", proxy_mode,
-                              "application/json", payload_attempts[p_idx], tok, acc, false,
-                              10000, 32 * 1024, abort_req, status, resp_body, out_err)) {
+                              "application/json", payload, tok, acc, false,
+                              10000, 32 * 1024, abort_req, status, resp_body, out_err, strict_model)) {
+                if (strict_model) {
+                    out_err = status > 0 ? "HTTP " + std::to_string(status) :
+                              (abort_req && abort_req->load() ? "cancelled" : "transport_error");
+                }
                 return false;
             }
-            if (status == 401 && attempt == 0) continue;
+            if (!strict_model && status == 401 && attempt == 0) continue;
             if (status == 200 || status == 201) {
                 std::string ek, server_model;
                 int64_t exp = 0;
                 if (parse_realtime_client_secret_response(resp_body, ek, server_model, exp)) {
+                    if (!resolve_realtime_mint_model(model, server_model, strict_model, out_effective_model)) {
+                        out_err = "model_mismatch";
+                        return false;
+                    }
                     out_key = std::move(ek);
-                    if (!server_model.empty()) out_effective_model = server_model;
-                    else if (p_idx == 1) out_effective_model = "gpt-realtime-1.5";
                     out_connect_hosts = candidate_connect_hosts(proxy_mode, "api.openai.com", abort_req);
-                    {
+                    if (!strict_model) {
                         std::lock_guard<std::mutex> lk(mu_);
                         realtime_state_ = "ready";
                         realtime_hint_.clear();
                         realtime_unavail_until_ = 0;
                     }
-                    LOGI("ChatGptOAuth", "Minted Realtime ephemeral key (model=%s, hosts=%zu)",
-                         out_effective_model.c_str(), out_connect_hosts.size());
                     return true;
                 }
+                if (strict_model) {
+                    out_err = "invalid_response";
+                    return false;
+                }
                 out_err = "ChatGPT вернул client_secrets без ключа ek_";
-                LOGW("ChatGptOAuth", "Unexpected client_secrets payload: %.200s", resp_body.c_str());
                 break;
             }
-            if ((status == 400 || status == 404 || status == 422) && p_idx + 1 < payload_attempts.size()) {
-                LOGW("ChatGptOAuth", "client_secrets attempt %zu HTTP %d: %.180s",
-                     p_idx, status, resp_body.c_str());
+            if (strict_model) {
+                out_err = "HTTP " + std::to_string(status);
+                return false;
+            }
+            if ((status == 400 || status == 404 || status == 422) && i + 1 < models.size()) {
                 break; // try next fallback payload shape
             }
             out_err = "ChatGPT Realtime client_secrets HTTP " + std::to_string(status);
-            LOGW("ChatGptOAuth", "client_secrets rejected (HTTP %d): %.200s", status, resp_body.c_str());
             if (status == 403 || status == 404 || status == 400 || status == 422) {
                 mark_realtime_unavailable(out_err);
             }
@@ -1331,7 +1390,7 @@ bool ChatGptOAuthManager::mint_realtime_ephemeral_key(const std::string& request
     }
 
     if (out_err.empty()) out_err = "Realtime client_secrets недоступен";
-    mark_realtime_unavailable(out_err);
+    if (!strict_model) mark_realtime_unavailable(out_err);
     return false;
 }
 

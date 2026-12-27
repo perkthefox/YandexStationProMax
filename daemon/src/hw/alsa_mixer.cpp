@@ -490,7 +490,7 @@ bool AlsaMixer::set_enum(const std::string& name, const std::string& choice) {
     return false;
 }
 
-bool AlsaMixer::apply_output_route(const std::string& route, bool hp_plugged, bool muted) {
+bool AlsaMixer::apply_output_route(const std::string& route, bool hp_plugged, bool muted, bool voice_speaker) {
     if (!is_open()) return false;
     const bool hdmi_on = route == "hdmi" || (AudioConfig::hdmi_max && route == "both");
     bool spk_on = true;
@@ -505,7 +505,7 @@ bool AlsaMixer::apply_output_route(const std::string& route, bool hp_plugged, bo
         spk_on = true;
         hp_on = !hdmi_on;
     } else if (hdmi_on) {
-        spk_on = false;
+        spk_on = voice_speaker;
         hp_on = false;
     } else {
         // "auto": follow physical 3.5mm jack switch
@@ -533,7 +533,7 @@ bool AlsaMixer::apply_output_route(const std::string& route, bool hp_plugged, bo
     if (get_bool("Audio hdmi-out mute", hdmi_mute_cur)) {
         ok &= set_bool("Audio hdmi-out mute", !hdmi_on || muted);
     }
-    const char* lb_src = loopback_source_for_revision(route == "hdmi", hw_revision());
+    const char* lb_src = loopback_source_for_revision(route == "hdmi" && !voice_speaker, hw_revision());
     const bool has_lb_control = controls_.count("Loopback tmdin lb source") > 0;
     if (has_lb_control) {
         if (!set_enum("Loopback tmdin lb source", lb_src)) {

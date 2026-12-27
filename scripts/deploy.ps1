@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
   Деплой OpenStation Max (openstationd + OpenStationLauncher + OpenStationIME)
-  и обратимое отключение сервисов Яндекса на Яндекс Станцию Макс (yandexstation_2).
+  на Яндекс Станцию Макс (yandexstation_2) с сохранением служб входа и будильников.
 .EXAMPLE
   .\scripts\deploy.ps1 -GeminiApiKey "ВАШ_GEMINI_API_KEY"
 .EXAMPLE
@@ -1483,10 +1483,10 @@ sync
 mount -o ro,remount /vendor 2>/dev/null || mount -o remount,ro /vendor || true
 '@
 
-Write-Host "[5/7] Отключение сервисов Яндекса, снятие Device Owner и фиксация ADB/USB ConfigFS..." -ForegroundColor Yellow
+Write-Host "[5/7] Отключение старого интерфейса, снятие Device Owner и фиксация ADB/USB ConfigFS..." -ForegroundColor Yellow
 
-# Фаза 5a: Сначала отключаем/переименовываем сервисы Яндекса (включая Brick/Platform и io.sdk),
-# чтобы system_server после перезапуска не смог пересоздать device_owner_2.xml или сбросить adb_enabled
+# Фаза 5a. На Макс оставляем в исходном состоянии IO SDK, Паспорт и платформенные службы.
+# Отключение интерфейса и плееров не должно прерывать связь с облачными будильниками.
 $disableLog = Invoke-AdbSh @'
 set -e
 rm -f /data/local/openstation/pause_usb_guard /data/local/openstation/tmp_guard.pid
@@ -1502,20 +1502,17 @@ if [ "$(getprop persist.sys.usb.config | tr -d '\r\n')" != "adb" ]; then
     setprop persist.sys.usb.config adb
 fi
 
-# Отключаем сервисы Яндекса через pm disable-user (с fallback-переименованием для protected APK);
+# Список относится только к старому интерфейсу и вспомогательным приложениям.
 # НЕ отключаем: ru.yandex.bleremotecontrol, com.yandex.tv.settings, com.android.tv.settings,
 # com.yandex.tv.vendor.config, com.yandex.server.SystemExtensionService
 PKGS_DISABLE="
-com.yandex.tv.services.platform
 com.yandex.tv.remotechecker
 com.yandex.tv.setupwizard
 com.yandex.tv.home
 com.yandex.tv.alice
 com.yandex.launcher.updaterapp
-com.yandex.tv.services
 com.yandex.tv.bugreportsender
 com.yandex.android.advid
-com.yandex.io.sdk
 ru.yandex.androidkeyboard.tv
 com.yandex.tv.daydream
 com.yandex.tv.live
@@ -1531,6 +1528,11 @@ ru.kinopoisk.yandex.tv
 touch /data/local/openstation/backup/disabled_apks.list
 
 for p in $PKGS_DISABLE; do
+    # Защита действует до pm, force-stop и запасного переименования APK,
+    # в том числе если при обновлении upstream вернёт пакет в список.
+    case "$p" in
+        com.yandex.io.sdk|com.yandex.tv.services|com.yandex.tv.services.*) continue ;;
+    esac
     apk_path=$(pm path "$p" 2>/dev/null | head -n 1 | sed 's/^package://;s/\r//g')
     [ -z "$apk_path" ] && continue
 
@@ -1556,13 +1558,10 @@ for p in $PKGS_DISABLE; do
     fi
 done
 
-for crit in com.yandex.tv.services.platform com.yandex.io.sdk; do
-    crit_apk=$(pm path "$crit" 2>/dev/null | head -n 1 | sed 's/^package://;s/\r//g')
-    if [ -n "$crit_apk" ]; then
-        if ! pm list packages -d 2>/dev/null | grep -qx "package:$crit" && [ -f "$crit_apk" ]; then
-            echo "ERROR: критический пакет $crit всё ещё включён ($crit_apk)!" >&2
-            exit 1
-        fi
+# Не меняем разрешения и не включаем ранее отключённые пользователем пакеты.
+for cloud in com.yandex.io.sdk com.yandex.tv.services com.yandex.tv.services.platform com.yandex.tv.services.privileged; do
+    if ! pm list packages -e --user 0 "$cloud" 2>/dev/null | tr -d '\r' | grep -Fxq "package:$cloud"; then
+        echo "Предупреждение. Служба $cloud недоступна для пользователя 0. Проверьте штатные будильники."
     fi
 done
 '@

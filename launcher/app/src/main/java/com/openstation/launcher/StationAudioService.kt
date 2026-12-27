@@ -249,7 +249,6 @@ class StationAudioService : Service() {
     @Volatile private var manualVolumeUptime = 0L
     private var lastManualVolumeMs = -1L
     private var lastManualPushMs = -1L
-    @Volatile private var hdmiOutput = false
 
     private fun scheduleVolumePush() {
         manualVolumeUptime = SystemClock.uptimeMillis()
@@ -517,29 +516,13 @@ class StationAudioService : Service() {
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val stream = intent?.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) ?: -1
-            if (stream == AudioManager.STREAM_MUSIC || stream == -1 ||
-                (hdmiOutput && stream == AudioManager.STREAM_SYSTEM)) {
+            // On Max SYSTEM reports the speaker index, which may be zero
+            // even when MUSIC is on HDMI. It must never set media volume.
+            if (stream == AudioManager.STREAM_MUSIC || stream == -1) {
                 val nowMs = SystemClock.elapsedRealtime()
-                var cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                 val maxV = max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
-                var muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                if (hdmiOutput && stream == AudioManager.STREAM_SYSTEM &&
-                    intent?.action == ACTION_VOLUME_CHANGED
-                ) {
-                    val sysCur = audioManager.getStreamVolume(AudioManager.STREAM_SYSTEM)
-                    val sysMax = max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_SYSTEM))
-                    val mapped = BtVolumeSyncPolicy.scaleStreamIndex(sysCur, sysMax, maxV)
-                    if ((sysCur > 0 || !muted) && mapped != cur) {
-                        cur = mapped
-                        try {
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, cur, 0)
-                            if (cur > 0 && muted) {
-                                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-                                muted = false
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                }
+                val muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
                 if (BtVolumeSyncPolicy.acknowledgesChange(cur, muted, lastStationVolIdx, nowMs - lastStationVolChangeMs)) return
                 if (BtVolumeSyncPolicy.isHwRemoteBounce(cur, muted, lastHwRemoteVolIdx, nowMs - lastHwRemoteVolMs)) {
                     val targetIdx = lastHwRemoteVolIdx.coerceIn(0, maxV)
@@ -1058,7 +1041,6 @@ class StationAudioService : Service() {
                     val route = obj.optString("route", "speakers")
                     val hdmiActive = obj.optBoolean("hdmiActive", route == "hdmi")
                     val pct = obj.optInt("percent", 100)
-                    hdmiOutput = hdmiActive
                     val params = AudioRoutePolicy.halParameters(route, hdmiActive, pct)
                     dspHandler.post {
                         if (!running) return@post

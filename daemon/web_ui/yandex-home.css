@@ -1,0 +1,219 @@
+/* The native station and optional API share a single, credential-free home. */
+#yaHome {--tile:#1c2330;--tile-warm:#302a28;--radius:23px}
+#yaHome svg,#yhDialog svg {width:23px;height:23px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#yaHome button,#yhDialog button,#yhConfirm button {font-family:inherit;touch-action:manipulation}
+#yaHome :disabled,#yhDialog :disabled {cursor:default;opacity:.48}
+.yh-overview {
+  position:relative;display:flex;align-items:center;justify-content:space-between;
+  min-height:clamp(170px,14vw,212px);padding:30px 32px;
+  overflow:hidden;border-radius:26px;
+  background:linear-gradient(90deg,#203247 4%,#203247c9 32%,#20324700 58%),
+    url("/yandex-house.svg") right center/auto 100% no-repeat,
+    linear-gradient(110deg,#223448,#30445a 75%);
+  border:1px solid #d5eaff12;
+}
+.yh-hero {min-width:0;z-index:1}
+.yh-kicker,.yh-summary {font-weight:500;letter-spacing:-.01em;line-height:1.45}
+.yh-kicker {color:#b3dcf9;font-size:.95rem}
+.yh-overview #yhHeadline {
+  margin:8px 0 11px;font-size:clamp(1.75rem,2.7vw,2.48rem);
+  line-height:1.14;letter-spacing:-.044em;color:var(--text);font-weight:590;text-wrap:balance
+}
+.yh-summary {display:flex;flex-wrap:wrap;gap:3px 11px;color:#d7e5f4;font-size:.93rem;max-width:28em}
+.yh-summary span+span::before {content:"·";margin-right:11px;color:#95a8ba}
+.yh-header-tools {position:absolute;top:17px;right:17px;z-index:2;display:flex;gap:7px}
+.yh-icon-btn {
+  display:grid;place-items:center;width:43px;height:43px;border-radius:15px;
+  background:#101a29ad;color:#edf6ff;border:1px solid #ecf8ff21;backdrop-filter:blur(16px)
+}
+#yaHome .yh-icon-btn svg {width:21px;height:21px}
+.yh-icon-btn:hover {background:#33465e}
+#yhStatus {font-size:.94rem;line-height:1.52;color:var(--muted);margin:18px 0 0}
+#yhStatus.yh-problem,#yandexIotCard .yh-problem {color:#ffcbab}
+#yhSetup {margin-top:19px}
+.yh-toolbar {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:22px 0 17px}
+#yhViews {display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+#yhViews button {
+  position:relative;border:none;background:none;min-height:44px;
+  color:var(--muted);font-size:1.02rem;letter-spacing:-.02em;font-weight:560;padding:0 2px
+}
+#yhViews button[aria-pressed=true] {color:var(--text)}
+#yhViews button[aria-pressed=true]::after {
+  content:"";position:absolute;bottom:0;background:var(--accent);height:3px;border-radius:5px;left:2px;right:2px
+}
+.yh-search {display:flex;align-items:center;gap:8px;position:relative;width:min(100%,302px)}
+#yaHome .yh-search svg {position:absolute;left:15px;width:19px;height:19px;color:var(--muted);pointer-events:none}
+#yaHome #yhQuery {width:100%;padding:10px 12px 10px 42px;color:var(--text);border-radius:16px;background-color:var(--tile);border-color:#303b4b}
+#yhRooms {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+#yhRooms button {
+  min-height:41px;border-radius:18px;border:1px solid #334053;
+  background:transparent;padding:9px 16px;color:#ced7e5;font-size:.91rem;overflow-wrap:anywhere
+}
+#yhRooms button[aria-pressed=true] {background:var(--accent);color:var(--primary-ink);border-color:transparent;font-weight:580}
+.yh-room {margin-top:29px}
+.yh-room h3 {display:flex;gap:11px;align-items:baseline;font-weight:580;font-size:1.28rem;letter-spacing:-.02em;margin:0 0 15px;overflow-wrap:anywhere}
+.yh-room h3 small {font-size:.91rem;font-weight:480;color:var(--muted)}
+.yh-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(224px,100%),1fr));gap:15px}
+.yh-tile {
+  min-width:0;border-radius:var(--radius);background:var(--tile);color:var(--text);
+  border:1px solid #d5eaff10;padding:18px 19px;display:flex;flex-direction:column;align-items:stretch;
+  position:relative;text-align:left;overflow-wrap:anywhere;transition:background .16s
+}
+.yh-tile[data-power=on] {background:linear-gradient(138deg,#2c4156,var(--tile));border-color:#a4d5ff20}
+.yh-tile[data-power=on][data-kind=light] {background:linear-gradient(135deg,#3b3330,#29282c);border-color:#f2ca8b21}
+.yh-row {display:flex;align-items:center;justify-content:space-between;gap:9px}
+.yh-symbol {
+  width:44px;height:44px;display:grid;place-items:center;flex:none;
+  color:var(--accent);border-radius:15px;background:#91d4ff14
+}
+.yh-tile[data-kind=light] .yh-symbol,.yh-tile[data-kind=thermometer] .yh-symbol {color:var(--gold);background:#f2ca8b16}
+.yh-tile[data-power=on][data-kind=light] .yh-symbol {background:var(--gold);color:#40301d}
+.yh-tile[data-power=off] .yh-symbol,.yh-tile.yh-offline .yh-symbol {background:#adb9d014;color:var(--muted)}
+.yh-tile.yh-offline {background:#181f2b;border-color:#263244}
+.yh-tile.yh-offline .yh-name {color:#c1cdde}
+.yh-tile.yh-offline .yh-description {color:#fdc499}
+.yh-switch {position:relative;z-index:1;flex:none;width:52px;height:44px;border:0;background:none;color:var(--accent);padding:0}
+.yh-switch::before,.yh-switch::after {content:"";position:absolute;top:50%;border-radius:20px;transition:transform .18s,background .18s}
+.yh-switch::before {width:48px;height:28px;right:0;transform:translateY(-50%);background:#445169}
+.yh-switch::after {width:20px;height:20px;right:24px;transform:translateY(-50%);background:#e8f4ff}
+.yh-switch[aria-checked=true]::before {background:currentColor}
+.yh-switch[aria-checked=true]::after {transform:translate(20px,-50%);background:#132438}
+.yh-tile[data-kind=light] .yh-switch {color:var(--gold)}
+.yh-explicit {position:relative;z-index:1;display:flex;gap:5px}
+.yh-explicit button {
+  padding:0 8px;min-height:38px;border:1px solid var(--border);border-radius:12px;
+  color:var(--text);background:var(--surface-2);font-size:.83rem
+}
+.yh-inspect {
+  display:flex;align-items:center;justify-content:space-between;gap:7px;
+  padding:0;margin:17px 0 0;background:none;border:0;text-align:left;color:inherit
+}
+.yh-inspect::after {content:"";position:absolute;inset:0;border-radius:var(--radius)}
+.yh-inspect:focus-visible {outline:none!important}
+.yh-inspect:focus-visible::after {outline:3px solid var(--accent);outline-offset:3px}
+#yaHome .yh-inspect svg {width:17px;height:17px;color:var(--faint)}
+.yh-name {font-size:1.025rem;font-weight:590;letter-spacing:-.018em;line-height:1.29;min-width:0;overflow-wrap:anywhere}
+.yh-description {color:var(--muted);font-size:.87rem;line-height:1.36;min-height:19px;margin-top:5px;display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+.yh-reading {color:var(--text);font-size:1.46rem;line-height:1.27;font-weight:560;letter-spacing:-.033em}
+.yh-target,.yh-small-readings,.yh-range {margin-top:auto;padding-top:16px;line-height:1.45;color:var(--muted);font-size:.865rem}
+.yh-small-readings {display:grid;gap:2px}
+.yh-target {display:flex;justify-content:space-between;align-items:baseline;gap:7px}
+.yh-target strong {color:var(--accent);font-size:1.3rem;font-weight:570;letter-spacing:-.028em}
+.yh-range output {color:var(--text);text-align:right}
+#yaHome .yh-range input,#yhDialog .yh-range input {
+  --bar:linear-gradient(to right,var(--accent) var(--progress,0%),#b5c2da30 var(--progress,0%));
+  position:relative;z-index:1;display:block;padding:0;box-shadow:none;background:none;
+  height:38px;border:0;margin:0 0 -7px;touch-action:pan-y
+}
+.yh-tile[data-kind=light] .yh-range input {--accent:var(--gold)}
+.yh-range input::-webkit-slider-runnable-track {background:var(--bar);height:7px;border-radius:12px}
+.yh-range input::-webkit-slider-thumb {margin-top:-7px}
+.yh-range input::-moz-range-track {background:var(--bar);height:7px;border-radius:12px}
+.yh-range input.yh-no-level::-webkit-slider-thumb {opacity:.45}
+.yh-limits {font-size:.8rem;margin-top:6px;color:var(--muted)}
+.yh-scenario {flex-direction:row;align-items:center;gap:15px;min-height:94px}
+.yh-scenario>.yh-symbol {color:var(--gold);background:#f2ca8b17}
+.yh-scenario>svg {margin-left:auto;color:var(--accent)}
+.yh-empty {padding:40px 25px;border:1px dashed #465469;border-radius:22px;color:var(--muted);margin-top:21px}
+.yh-empty h3 {margin-top:0;color:var(--text)}
+.yh-empty p {margin:0;line-height:1.54}
+#yhUpdated {margin:26px 0 8px;color:var(--faint);font-size:.85rem}
+#yhScope {margin:0 0 24px;color:var(--muted);font-size:.9rem;line-height:1.52}
+#yhDialog,#yhConfirm {width:min(510px,calc(100vw - 32px));padding:25px}
+#yhDialogTitle,#yhConfirmTitle {font-size:1.33rem;letter-spacing:-.022em;line-height:1.3;margin:0;max-width:calc(100% - 61px);overflow-wrap:anywhere}
+#yhConfirmTitle {max-width:none}
+#yhConfirmText {white-space:pre-line;overflow-wrap:anywhere;line-height:1.64;color:var(--muted)}
+#yhConfirm .btn-row {margin-top:24px;justify-content:flex-end}
+#yhClose {width:44px;font-size:1.36rem;line-height:1;padding:10px;background:var(--surface-2)}
+#yhBody .yh-range,.yh-ctrl {font-size:1rem;border-top:1px solid #313d4f;padding:17px 0}
+.yh-ctrl {display:flex;justify-content:space-between;align-items:center;gap:12px;overflow-wrap:anywhere}
+.yh-ctrl select,.yh-ctrl input[type=color] {max-width:60%;width:auto;min-width:35%}
+.yh-meta,.yh-dim {color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+#yandexIotCard {max-width:790px;margin:var(--space) 0}
+#yandexIotCard .toggle-row {margin:16px 0}
+#yandexIotCard a:not(.btn) {color:var(--accent);text-underline-offset:3px}
+#yandexIotCard details {border-block:1px solid var(--border);padding:13px 0}
+#yandexIotCard #yhOnboarding {border-bottom:0}
+#yandexIotCard summary {font-weight:580;line-height:1.5;padding:6px 0}
+#yandexIotCard summary::marker {color:var(--accent)}
+#yandexIotCard label {font-weight:540;display:block;line-height:1.45}
+#yandexIotCard li {padding-left:6px;margin:10px 0;line-height:1.53}
+#yandexIotCard ol {padding-left:19px;color:var(--muted)}
+#yandexIotCard code {color:var(--text);font-size:.9rem;overflow-wrap:anywhere}
+.yh-client-row,.yh-help {display:flex;align-items:center;gap:9px 16px;flex-wrap:wrap;margin:8px 0 15px}
+.yh-client-row input {flex:1 1 11rem}
+.yh-help {font-size:.9rem}
+#yhAuthorize[aria-disabled=true] {pointer-events:none;color:var(--muted)}
+@media(hover:hover){
+  .yh-tile:hover {border-color:#91d4ff48}
+  #yhRooms button:not([aria-pressed=true]):hover,#yhViews button:hover {color:#fff;background:#ffffff0b}
+  .yh-switch:hover::before {filter:brightness(1.14)}
+}
+@media(min-width:1650px){.yh-grid {grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:980px){
+  .yh-overview {padding:24px;background-position:0,80% center,0;background-size:100%,auto 100%,100%}
+  .yh-hero {max-width:69%}
+}
+@media(max-width:760px) {
+  .app .bottom-nav {grid-template-columns:repeat(6,minmax(0,1fr))}
+  .platform-midi .app .bottom-nav {grid-template-columns:repeat(5,minmax(0,1fr))}
+  .app .bottom-nav .tab[data-tab=home] {display:flex}
+  .app .bottom-nav .tab,.app .bottom-nav .more-tab {font-size:clamp(.65rem,2.8vw,.765rem)}
+  .tab-system .station-jumps button {font-size:clamp(.68rem,3.1vw,.79rem);padding:8px 3px}
+  #yaHome {--radius:19px}
+  .yh-overview {padding:19px 17px;min-height:167px;align-items:flex-start;
+    background:linear-gradient(90deg,#203247 0%,#203247da 22%,#20324722 86%),
+      url("/yandex-house.svg") right -66px bottom / auto 85% no-repeat,#283a51}
+  .yh-header-tools {top:12px;right:12px;gap:5px}
+  .yh-icon-btn {width:39px;height:39px;border-radius:13px}
+  #yaHome .yh-icon-btn svg {width:19px;height:19px}
+  .yh-overview #yhHeadline {font-size:1.6rem;letter-spacing:-.033em;margin:11px 0 7px}
+  .yh-kicker,.yh-summary {font-size:.83rem;max-width:16em}
+  .yh-summary {display:grid;gap:1px}
+  .yh-summary span+span::before {content:none}
+  .yh-toolbar {margin:16px 0 14px;gap:13px}
+  #yhViews {gap:16px;justify-content:space-between;width:100%}
+  #yhViews button {font-size:.933rem;min-height:38px}
+  .yh-search {width:100%}
+  #yhRooms {gap:6px}
+  #yhRooms button {min-height:39px;font-size:.82rem;padding:8px 12px}
+  .yh-room {margin-top:23px}
+  .yh-room h3 {font-size:1.14rem;margin-bottom:12px}
+  .yh-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+  .yh-tile {padding:15px}
+  .yh-name {font-size:.955rem}
+  .yh-symbol {width:38px;height:38px;border-radius:13px}
+  #yaHome .yh-symbol svg {width:21px;height:21px}
+  .yh-description,.yh-target,.yh-small-readings,.yh-range {font-size:.8rem}
+  .yh-reading {font-size:1.28rem}
+  .yh-inspect {margin-top:12px}
+  .yh-explicit {gap:3px}
+  .yh-explicit button {font-size:.735rem;padding:0 5px}
+  .yh-target {flex-wrap:wrap}
+  #yhDialog,#yhConfirm {padding:20px}
+  .yh-scenario {grid-column:span 2;min-height:76px}
+  #yandexIotCard .yh-client-row .btn {width:100%}
+}
+@media(max-width:365px) {
+  .yh-tile {padding:12px}
+  .yh-row {gap:4px;flex-wrap:wrap}
+  .yh-explicit button {min-height:34px}
+  .yh-overview #yhHeadline {font-size:1.47rem}
+  .yh-hero {max-width:75%}
+  .yh-header-tools {gap:4px}
+  #yhViews {gap:7px}
+  #yhViews button {font-size:.86rem}
+}
+@media(prefers-reduced-motion:reduce) {
+  .yh-switch::before,.yh-switch::after {transition:none}
+}
+
+#yhDashboard .yh-toolbar[hidden] + #yhRooms {margin-top:19px}
+@media(min-width:1040px){
+  #yhContent.yh-paired {display:flex;flex-wrap:wrap;gap:0 16px}
+  .yh-paired .yh-room {min-width:0;flex:var(--columns) 1 calc(200px * var(--columns))}
+  .yh-paired .yh-grid {grid-template-columns:repeat(var(--columns),minmax(0,1fr))}
+  .yh-paired .yh-tile {min-height:150px}
+}
+#yhBody .yh-ask {flex-wrap:wrap;gap:8px}
+#yhBody .yh-ask .yh-meta {margin:0;font-size:15px;font-variant-numeric:tabular-nums}

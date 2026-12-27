@@ -1,5 +1,6 @@
 #include "utils/daemon_instance_lock.hpp"
 #include <sys/wait.h>
+#include <signal.h>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>

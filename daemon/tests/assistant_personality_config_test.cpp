@@ -63,6 +63,11 @@ int main() {
     AudioConfig::tv_on = false;
     assert(a.effective_route() == "speakers");
     TvPowerPolicy power;
+    // The HDMI cable can stay connected while a CEC-less TV is asleep.
+    assert(power.active(1, true, true, 1, false, false));
+    assert(!power.active(1, true, true, 1, false, true));
+    assert(!power.active(1, true, true, -1, true, true));
+    assert(power.active(2, true, true, 1, false, false));
     const std::string report = " <Report Power Status> src: 0, dst: 4, params: 0";
     power.observe("[R] time=1" + report + "0", 1, true);
     assert(!power.active(2, true, true, 0, false));

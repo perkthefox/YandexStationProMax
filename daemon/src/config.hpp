@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "utils/json_min.hpp"
+#include "hw/alarm_output.hpp"
 
 namespace openstation {
 
@@ -74,7 +75,9 @@ struct AudioConfig {
     inline static bool hdmi_max = false;  // set once before worker threads start
     inline static std::atomic<bool> tv_on{false};
     inline static std::atomic<bool> jack_inserted{false};
+    inline static AlarmOutput alarm_output;
     std::string effective_route() const {
+        if (alarm_output.active()) return "speakers";
         if (output_route != "auto" && output_route != "speakers") return output_route;
         if (jack_inserted.load()) return "headphones";
         return output_route == "auto" && tv_on.load() ? "hdmi" : "speakers";
@@ -171,7 +174,8 @@ struct AssistantConfig {
     bool deepseek_voice = false; // Explicit permission to send voice input to DeepSeek
     std::string listener = "Общий";
     bool quick_commands = false; // legacy offline ASR
-    bool quick_music_commands = true; // local stop/next/pause/louder/quieter during active music only
+    bool quick_music_commands = true; // transport during music, volume also while idle
+    bool quick_light_commands = false; // per-speaker opt-in for unnamed room commands
     int voice_volume_step = 10;       // percent step (1..30) for voice "тише" / "громче" commands
     std::string gemini_proxy_host = "smart-auto"; // Automatic SNI route fallback on geo-block (1007)
     std::string voice_name = "Aoede";
@@ -222,6 +226,7 @@ struct AssistantConfig {
     std::string openai_oauth_voice = "marin";
     std::string openai_oauth_model = "gpt-6.2-sol";
     std::string openai_oauth_proxy = "smart-auto";
+    bool fast_realtime_followup = true;
 };
 
 // Cloud voice backends that share the wake word / session / tool pipeline.
@@ -293,6 +298,7 @@ struct HomeAssistantConfig {
 
 struct YandexIotConfig {
     bool enabled = false;
+    bool native_enabled = true;
     std::string token; // Yandex Smart Home OAuth token (api.iot.yandex.net); never exposed via status JSON
 };
 

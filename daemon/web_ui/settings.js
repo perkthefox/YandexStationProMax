@@ -71,6 +71,13 @@
   fold("Город и погода", row("locCity"));
   fold("Память и заметки", row("newMemoryNote"));
   row("astAgentMode").classList.add("advanced-only");
+  const agents=$("agentOrchestratorBox");
+  if (agents) {
+    // Surface active tasks even with the configuration collapsed.
+    const live=$("agentLiveBanner");
+    if (live) agents.before(live);
+    fold("Выполнение сложных команд", agents);
+  }
 
   fold("Громкость при включении", row("startupVolume"), row("startupMaxVolume"));
   fold("Проверить экран", $("fb5StatusBanner").parentElement);
@@ -148,7 +155,8 @@
     ["dashEdit", "Настроить главную", "виджеты порядок плитки экран"],
     ["musicProvider", "Выбрать единый плеер станции", "музыка радио spotify спотифай яндекс музыка soundcloud qobuz tidal кобуз тайдал flac hi-res lossless моя волна плеер подключить вход трек песня слушать"],
     ["mediaReceivers", "AirPlay и музыка по сети", "айфон iphone apple air play телефон передать музыку прием"],
-    ["settingsTVLayout", "Главный экран телевизора", "настройка тв обои виджеты"],
+    ["yandexAlarmCard", "Будильники Яндекса", "будильник яндекс расписание дом алиса штатные облако"],
+    ["settingsTVLayout", "Главный экран телевизора", "настройка тв обои виджеты рабочий стол лаунчер launcher переключить экран"],
     ["settingsTVMarket", "Магазин приложений", "установить приложение программы скачать"],
     ["remoteInputMode", "Пульт для телевизора", "управление смарт тв тачпад джойстик кнопки tv мышь"],
     ["btnPairBleRemote", "Подключить пульт", "сопряжение bluetooth ble пульта настроить пульт"],
@@ -171,6 +179,7 @@
     ["locCity", "Город и погода", "местоположение город прогноз погоды"],
     ["newMemoryNote", "Память и заметки", "личные факты запомнить алиса память"],
     ["listenerPick", "Семейные профили", "пользователь профиль семья создать собеседник"],
+    ["astFastRealtimeFollowup", "Быстрый старт Realtime", "прогрев скорость чатгпт chatgpt realtime быстрый старт ожидание повторный запрос соединение"],
     ["astRouting", "Подключение модели (Gemini, ChatGPT, DeepSeek)", "искусственный интеллект ии модель провайдер сервер локальный пк облако gemini openai chatgpt deepseek дипсик qwen подписка oauth распознавание речи"],
     ["astApiKey", "Ключ API ассистента", "gemini openai api key ключ токен"],
     ["astPrompt", "Характер ассистента", "промпт инструкция стиль ответа общение"],
@@ -199,6 +208,8 @@
     ["scrDisableReplyMarquee", "Отключить бегущую строку при ответах", "бегущая строка ответы ассистент алиса экран матрица отключить выключить текст"],
     ["housePresets", "Сценарии дома", "кино спокойной ночи я дома запустить сценарий избранное"],
     ["houseXiaomi", "Xiaomi и Aqara", "сяоми аккара акара ксяоми"],
+    ["yaHome", "Дом с Яндексом", "комнаты лампочки умный дом климат свет группы устройства"],
+    ["yandexIotCard", "Подключить Яндекс Умный дом", "iot токен oauth client id дом с алисой ключ доступа"],
     ["houseDevices", "Устройства дома", "подключить устройство умный дом розетки лампы датчики"],
     ["ruleNew", "Автоматизация дома", "умный дом правило расписание сценарий"],
     ["houseRange", "Датчики", "показания история график умный дом"],
@@ -221,6 +232,7 @@
     if (panel && !panel.classList.contains("active")) {
       document.querySelector('#tabNav [data-tab="' + panel.id.slice(4) + '"]').click();
     }
+    window.stationUi?.reveal(node);
     // Select the right form, including when returning from a different one.
     if (node.id === "tmKind") node.querySelector(kind === "alarm" ? '[data-kind="alarm"]' : '[data-kind="timer"]').click();
     const reveal = () => {

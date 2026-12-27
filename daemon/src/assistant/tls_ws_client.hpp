@@ -89,7 +89,8 @@ inline std::string build_upgrade_request(const std::string& host,
     return req;
 }
 
-// Synchronizes CLOCK_REALTIME via SNTP (or when force_resync=true, corrects any drift >= 2s).
+bool automatic_time_enabled();
+// A forced call requires a fresh, accepted SNTP measurement. Other callers only bootstrap invalid dates.
 bool ensure_sntp_time(int timeout_ms = 2000, bool force_resync = false);
 int64_t last_sntp_sync_epoch();
 
@@ -118,12 +119,15 @@ public:
                  WsUpgradeInfo* upgrade_info = nullptr,
                  bool fetch_error_body = false);
 
+    // Prepare a direct, verified transport only. No WebSocket request, credentials,
+    // microphone or session is sent until the normal connect() claims it.
+    bool prepare_direct(const std::string& host, int port, const std::string& ca_path, int timeout_ms);
     bool send_text(const std::string& text);
     bool send_ping(const std::string& payload = "");
     bool send_pong(const std::string& payload);
     void send_close(uint16_t code = 1000);
 
-    WsRecvStatus recv_frame(WsFrame& out, int timeout_ms, std::string& err_out);
+    WsRecvStatus recv_frame(WsFrame& out, int timeout_ms, std::string& err_out, bool report_pong = false);
 
     void request_abort();
     void close();
@@ -139,6 +143,19 @@ private:
     bool send_ws_frame(uint8_t opcode, const uint8_t* data, size_t len);
     bool try_pop_ws_frame(bool& complete_msg, WsFrame& out, bool& protocol_err);
     void cleanup_tls();
+    struct Timing {
+        int64_t ca_ms = 0, tls_ms = 0;
+        bool ca_hit = false;
+    };
+    bool establish_transport(const std::string& host, int port, const std::string& ca_pem_path,
+                             std::string& err_out, int timeout_ms, const std::string& connect_host_override,
+                             Timing& timing);
+    struct Prepared {
+        std::string host, ca_path;
+        int port = 0;
+        int64_t ready_ms = 0;
+        Timing timing;
+    } prepared_; // state_mu_, single use
 
     static int bio_send(void* ctx, const unsigned char* buf, size_t len);
     static int bio_recv(void* ctx, unsigned char* buf, size_t len);

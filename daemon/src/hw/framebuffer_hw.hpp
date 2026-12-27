@@ -2,6 +2,8 @@
 
 #include "config.hpp"
 #include "hw/midi_leds.hpp"
+#include "hw/native_clock_handoff.hpp"
+#include "hw/matrix_guard.hpp"
 #include "hw/screen_animation_policy.hpp"
 #include "hw/stock_volume_animation.hpp"
 #include "utils/json_min.hpp"
@@ -54,6 +56,8 @@ public:
     void set_new_year_mode(bool active, int duration_ms = 0);
     bool is_new_year_mode() const;
     void trigger_volume_osd(int percent);
+    void yield_native_volume(int percent);
+    void native_alarm_changed();
     void set_stock_volume_osd(bool enabled, int current_percent);
     void update_volume_osd_if_active(int percent);
     void trigger_flash(uint8_t r, uint8_t g, uint8_t b, int duration_ms = 600);
@@ -98,6 +102,10 @@ public:
     double current_lux() const { return last_lux_.load(); }
     int effective_brightness() const { return eff_brightness_.load(); }
     bool screen_present() const { return fb5_present_.load(); }
+    // Published by the renderer. The owner may take a tick to match the
+    // requested scene, so never infer intent from nativeClockActive.
+    bool wants_native_clock() const { return wants_native_clock_.load(); }
+    bool has_local_visualizer() const { return local_visualizer_.load(); }
     int screen_recoveries() const { return fb5_recoveries_.load(); }
     bool needs_spectrum() const { return needs_spectrum_.load(std::memory_order_relaxed); }
 
@@ -117,6 +125,7 @@ private:
         uint32_t blue_off = 16;
         uint32_t grayscale = 0;
         bool pan_supported = false;
+        bool mapped_matrix_supported = false;
         bool has_prev = false;
         std::vector<uint8_t> buf;
         std::vector<uint8_t> prev_buf;
@@ -125,7 +134,7 @@ private:
     void worker_loop();
     bool open_fb_by_name(const char* preferred_name, const char* fallback_dev, FbDevice& out);
     void close_fb(FbDevice& dev);
-    void flush_fb(FbDevice& dev);
+    void flush_fb(FbDevice& dev, bool verify_cache = false);
     bool write_backlight(const std::string& bl_path, int value, int max_val);
     void poll_sensors();
     void update_needs_spectrum_locked();
@@ -138,6 +147,9 @@ private:
     std::atomic<bool> running_{false};
     std::thread worker_;
 
+    // Output lock precedes mu_. Only the render worker and the Max wheel
+    // handoff take it. Spectrum/audio callbacks never wait for display I/O.
+    std::mutex output_mu_;
     mutable std::mutex mu_;
     std::condition_variable cv_;
     uint64_t wake_seq_ = 0;
@@ -155,6 +167,7 @@ private:
     float ota_display_percent_ = 0.0f;
 
     std::chrono::steady_clock::time_point osd_until_{};
+    NativeDisplayHandoff native_display_; // guarded by mu_
     int osd_volume_pct_ = 0;
     bool stock_volume_osd_ = false;
     StockVolumeAnimations stock_volume_animations_;
@@ -256,6 +269,16 @@ private:
     double clock_flip_start_t_ = -10.0;
     std::vector<FloatRgb> clock_prev_target_;
     std::vector<FloatRgb> clock_flip_from_;
+    NativeClockHandoff native_clock_;
+    LocalMatrixCache local_matrix_cache_;
+    MatrixGuard matrix_guard_{AudioConfig::alarm_output};
+    void* matrix_readback_ = nullptr; // worker-owned, released before closing the panel
+    bool map_attempted_ = false;
+    uint64_t flushed_repairs_ = 0;
+    std::atomic<bool> native_clock_active_{false};
+    std::atomic<bool> wants_native_clock_{false}, local_visualizer_{false};
+    std::atomic<uint64_t> screen_frame_writes_{0}, screen_cache_reads_{0}, screen_cache_repairs_{0};
+    std::chrono::steady_clock::time_point screen_bl_retry_after_{};
 
     FbDevice fb4_;
     FbDevice fb5_;

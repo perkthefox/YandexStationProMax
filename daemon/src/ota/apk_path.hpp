@@ -58,10 +58,22 @@ inline bool ime_list_contains(const std::string& list_output, const std::string&
     return false;
 }
 
+inline bool is_yaos_keyboard(const std::string& id) {
+    return id == "com.yandex.tv.keyboard/.YaOSKeyboardService" ||
+           id == "com.yandex.tv.keyboard/com.yandex.tv.keyboard.YaOSKeyboardService";
+}
+
+// A platform configuration refresh can reselect the factory IME after boot.
+// Leave third-party choices and an explicitly disabled OpenStation IME alone.
+inline bool restore_ime_after_cloud_sync(const std::string& current, const std::string& enabled) {
+    return is_yaos_keyboard(trim_ascii_ws(current)) && ime_list_contains(enabled, kOpenStationImeId);
+}
+
 inline bool should_select_openstation_ime(const std::string& cur_default_ime,
                                           const std::string& all_imes_output) {
     const std::string cur = trim_ascii_ws(cur_default_ime);
     if (cur == kOpenStationImeId) return false;
+    if (is_yaos_keyboard(cur)) return ime_list_contains(all_imes_output, kOpenStationImeId);
     if (cur.empty() || cur == "null") return true;
     // Disabled/removed Yandex stock keyboard leaves TV without a working IME
     if (cur.rfind("ru.yandex.androidkeyboard", 0) == 0) return true;

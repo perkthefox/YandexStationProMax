@@ -54,7 +54,20 @@ inline int startup_boot_target(int last_user_pct, int cap_pct) {
     return std::clamp(std::min(last_user_pct, cap_pct), 0, 100);
 }
 
-enum class AndroidVolumeWrite { User, Internal, RampStep, SyncAndroid, AlarmAlert };
+// Do not restore an old mute over a level the user chose during a timer.
+class AlertVolumeRestore {
+    std::optional<int> before_;
+public:
+    void begin(int current) { if (!before_) before_ = current; }
+    void user_changed() { before_.reset(); }
+    std::optional<int> finish() {
+        auto saved = before_;
+        before_.reset();
+        return saved;
+    }
+};
+
+enum class AndroidVolumeWrite { User, Internal, RampStep, SyncAndroid, AlarmAlert, AlarmRestore };
 
 struct AndroidVolumePlan {
     int previous_pct;  // Base for volume keys when the launcher is unavailable.

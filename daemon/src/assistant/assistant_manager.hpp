@@ -1,8 +1,11 @@
 #pragma once
 
 #include "assistant/gemini_key_pool.hpp"
+#include "assistant/realtime_standby.hpp"
 #include "assistant/wake_word.hpp"
 #include "assistant/factory_speech.hpp"
+#include "assistant/live_standby.hpp"
+#include "assistant/live_helper.hpp"
 #include "assistant/conversation_input.hpp"
 #include "assistant/local_commands.hpp"
 #include "assistant/quick_commands.hpp"
@@ -38,11 +41,22 @@ enum class AssistantState {
     Error
 };
 
+struct RoomLightRequest {
+    bool on;
+    // Unnamed commands have no session. A named command carries only
+    // callbacks that outlive the session's stack, never its audio or text.
+    std::function<bool()> current;
+    std::function<void(bool)> completed;
+};
+
 struct AssistantCallbacks {
     std::function<void(const int16_t* samples, size_t frames, int rate, int channels, uint32_t hold_id)> play_pcm;
     std::function<void()> clear_playback;
     std::function<void(const QuickAction&)> quick_command;
     std::function<void(bool)> adjust_voice_volume;
+    std::function<json::Value(const std::string&, const json::Value&, const std::atomic<bool>*)> live_app;
+    std::function<json::Value(const std::string&, const json::Value&, const std::atomic<bool>*)> live_read;
+    std::function<bool(RoomLightRequest)> request_room_light;
     std::function<std::string(const local_voice::Intent&)> local_command;
     std::function<std::string(const std::string&)> match_manual_scene;
     std::function<bool(uint64_t, const std::string&, bool)> speak_local;
@@ -129,7 +143,7 @@ public:
     void feed_audio_16k(const int16_t* samples, size_t count, float rms, float noise_rms, bool vqe_input = false,
                         float raw_rms = -1.0f, float raw_noise = 0.0f, bool echo_aligned = false);
 
-    void feed_factory_16k(const float* vqe, size_t count);
+    void feed_factory_16k(const float* vqe, size_t count, const float* clean, bool rendered);
     void feed_playback_16k(const int16_t* samples, size_t count);
     bool trigger_session(const std::string& reason = "manual");
     bool trigger_wake_session(const std::string& keyword = "stock");
@@ -207,6 +221,27 @@ private:
                         bool announcement,
                         std::vector<ContextTurn> replay_context,
                         SessionStyle style = SessionStyle::Normal);
+    void prepare_live_trial(const AssistantConfig& cfg, bool enabled);
+    bool take_live_trial(uint64_t sid, const AssistantConfig& cfg);
+    bool run_live_trial(uint64_t sid, const AssistantConfig& cfg, int64_t ticket, bool primary,
+                        std::unique_ptr<LiveHelper> prepared);
+    std::mutex live_slot_mu_;
+    live_v3::Standby<LiveHelper> live_slot_;
+    std::atomic<uint64_t> live_preparations_{0}, live_warm_hits_{0};
+    std::atomic<int64_t> live_ready_ms_{-1}, live_preroll_ms_{0};
+    std::atomic<uint64_t> live_primary_count_{0}, live_action_count_{0};
+    std::atomic<bool> live_primary_{false};
+    // These are assigned before the audio reader can see Connecting. A
+    // pending read-only turn must not inherit the normal provider's actions.
+    std::atomic<uint64_t> live_read_only_sid_{0}, live_voice_sid_{0};
+    std::atomic<int64_t> live_permission_ticket_{0};
+    bool live_read_only() const {
+        const auto id=live_read_only_sid_.load();
+        return id!=0 && id==session_seq_.load();
+    }
+    void finish_voice_session(uint64_t sid);
+    std::atomic<uint64_t> live_trial_count_{0}, live_trial_unavailable_{0};
+    std::atomic<int64_t> live_trial_first_audio_ms_{-1};
     void run_turn(uint64_t sid, TriggerSource src, std::string initial_text,
                   AssistantConfig cfg_snap, bool announcement,
                   std::vector<ContextTurn> replay_context, SessionStyle style);
@@ -260,7 +295,7 @@ private:
     FactorySpeech factory_speech_;
     std::atomic<bool> legacy_deferred_{false};
     bool use_factory_speech(const AssistantConfig& c) const;
-    void factory_command(FactorySpeech::Word word, uint64_t epoch);
+    bool factory_command(FactorySpeech::Word word, uint64_t epoch);
     bool quick_from_factory_ = false;
 
     // Asynchronous music stop worker triggered by Sherpa KWS stop keywords (no Vosk).
@@ -304,6 +339,7 @@ private:
     std::atomic<bool> quiet_reply_active_{false};
     std::atomic<int64_t> last_speech_ms_{0};
     std::atomic<int64_t> last_voice_ms_{0};
+    std::atomic<int64_t> wake_energy_ms_{0}; // tentative only, independent of confirmed speech
     mutable std::mutex speaker_mu_;
     SpeakerClassifier speaker_classifier_;
     std::atomic<bool> remote_turn_{false};
@@ -413,6 +449,22 @@ private:
     std::mutex warm_abort_mu_;
     TlsWsClient* warm_abort_target_ = nullptr;
     WarmGeminiState warm_;
+    // The idle worker owns the socket during I/O. Only a fresh session.created
+    // is transferred to a foreground turn. All other state is turn-local.
+    struct ReadyRealtime {
+        std::unique_ptr<TlsWsClient> ws;
+        std::string hello;
+        std::string voice, model;
+        realtime_standby::Health health;
+    } next_rt_;
+    uint64_t rt_generation_ = 0; // warm_mu_
+    std::atomic<bool> rt_cancel_{false};
+    TlsWsClient* rt_io_ = nullptr; // non-owning, protected by warm_mu_
+    realtime_standby::Backoff rt_backoff_;
+    bool rt_probing_ = false;
+    bool rt_connecting_ = false;
+    bool prepare_next_realtime(const AssistantConfig& cfg, ReadyRealtime& slot);
+    static bool check_realtime(ReadyRealtime& slot, bool idle);
     bool warm_probing_ = false;
     std::atomic<bool> warm_ready_flag_{false};
     int64_t warm_next_try_ms_ = 0;

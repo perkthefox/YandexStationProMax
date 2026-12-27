@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Станция • Домой</string>
+    <style name="StationHome" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B1018</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:colorAccent">#FFD9A2</item>
+    </style>
+</resources>

@@ -21,6 +21,7 @@ struct HttpRequest {
     std::string origin;
     std::string content_type;
     std::string if_none_match;
+    bool loopback = false;
 };
 
 struct HttpResponse {

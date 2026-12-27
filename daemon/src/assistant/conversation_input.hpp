@@ -94,8 +94,8 @@ inline int gemini_server_pause_ms(int configured_ms) {
     return gemini_pause_ms(configured_ms) + 350;
 }
 
-inline void keep_continuation_prefix(std::vector<int16_t>& pcm, bool allow) {
-    const size_t lead = allow ? 220 * 16 : 0;
+inline void keep_continuation_prefix(std::vector<int16_t>& pcm, bool allow, bool waiting_for_wake_asr = false) {
+    const size_t lead = allow ? (waiting_for_wake_asr ? 480 : 220) * 16 : 0;
     if (pcm.size() > lead) pcm.erase(pcm.begin(), pcm.end() - lead);
 }
 

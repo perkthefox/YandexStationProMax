@@ -1,4 +1,6 @@
 #include "hw/audio_engine.hpp"
+#include "hw/wake_feedback.hpp"
+#include "hw/voice_speaker.hpp"
 #include "hw/alsa_card_discovery.hpp"
 #include "hw/loopback_channels.hpp"
 #include "hw/playback_gap_policy.hpp"
@@ -129,6 +131,9 @@ struct AAudioApi {
     void* handle = nullptr;
     aaudio_result_t (*createStreamBuilder)(AAudioStreamBuilder**) = nullptr;
     aaudio_result_t (*builder_delete)(AAudioStreamBuilder*) = nullptr;
+    void (*builder_setDeviceId)(AAudioStreamBuilder*, int32_t) = nullptr;
+    void (*builder_setContentType)(AAudioStreamBuilder*, int32_t) = nullptr;
+    int32_t (*stream_getDeviceId)(AAudioStream*) = nullptr;
     void (*builder_setDirection)(AAudioStreamBuilder*, aaudio_direction_t) = nullptr;
     void (*builder_setSampleRate)(AAudioStreamBuilder*, int32_t) = nullptr;
     void (*builder_setChannelCount)(AAudioStreamBuilder*, int32_t) = nullptr;
@@ -181,6 +186,9 @@ struct AAudioApi {
             load_sym(stream_getSampleRate, "AAudioStream_getSampleRate") &&
             load_sym(stream_getChannelCount, "AAudioStream_getChannelCount") &&
             load_sym(stream_getFormat, "AAudioStream_getFormat");
+        load_sym(builder_setDeviceId, "AAudioStreamBuilder_setDeviceId", false);
+        load_sym(builder_setContentType, "AAudioStreamBuilder_setContentType", false);
+        load_sym(stream_getDeviceId, "AAudioStream_getDeviceId", false);
         load_sym(builder_setInputPreset, "AAudioStreamBuilder_setInputPreset", false);
         load_sym(convertResultToText, "AAudio_convertResultToText", false);
         load_sym(stream_getFramesRead, "AAudioStream_getFramesRead", false);
@@ -759,8 +767,12 @@ void AudioEngine::process_frame(const int16_t* interleaved, size_t frames, int c
         return;
     }
     const size_t n16 = f16_batch_buf_.size();
-    if (factory_speech_cb_ && n16 && vqe_input && !cfg_copy.mic_muted && !cap_warmup_frames_ && !blocked())
-        factory_speech_cb_(f16_batch_buf_.data(), n16);
+    const bool local_command = factory_speech_cb_ && n16 && vqe_input &&
+        !cfg_copy.mic_muted && !cap_warmup_frames_ && !blocked();
+    const bool offer_clean = local_command && frame_source == CaptureFrameSource::AAudioVqe &&
+        (cfg_copy.aec_enable || cfg_copy.ns_enable);
+    if (offer_clean) factory_original_.assign(f16_batch_buf_.begin(),f16_batch_buf_.end());
+    else if (local_command) factory_speech_cb_(f16_batch_buf_.data(), n16, nullptr, false);
     // Keep synchronous hardware loopback reference continuously engaged whenever available
     // so AEC3 never resets twice at the start/end of every TTS turn.
     const bool sync_ref = use_aec && ref16_batch_buf_.size() == n16;
@@ -804,6 +816,10 @@ void AudioEngine::process_frame(const int16_t* interleaved, size_t frames, int c
             webrtc_apm_.process(f16_batch_buf_.data(), source ? ref16_batch_buf_.data() : nullptr,
                                 n16, sync_ref ? 6 : (render_alignment_.shift_ms() ?
                                     RenderAlignment::headroom_ms : 60));
+        }
+        if (offer_clean && !blocked()) {
+            factory_speech_cb_(factory_original_.data(), n16,
+                webrtc_apm_.healthy() ? f16_batch_buf_.data() : nullptr, webrtc_apm_.reference_active());
         }
         double clarity_spp_now = 0.0;
         if (use_clarity != prev_use_clarity_) {
@@ -1994,7 +2010,7 @@ void AudioEngine::set_first_sound_cb(FirstSoundCallback cb) {
 }
 
 void AudioEngine::play_pcm(const int16_t* samples, size_t frame_count, int sample_rate, int channels,
-                           bool hold, uint32_t hold_id, bool clocked, int64_t room_session) {
+                           bool hold, uint32_t hold_id, bool clocked, int64_t room_session, bool assistant) {
     if (!samples || frame_count == 0 || sample_rate <= 0 || channels <= 0) return;
 
     FirstSoundCallback first_sound;
@@ -2006,6 +2022,7 @@ void AudioEngine::play_pcm(const int16_t* samples, size_t frame_count, int sampl
 
     PlayChunk chunk;
     chunk.room_session = room_session;
+    chunk.assistant = assistant;
     chunk.hold = hold;
     chunk.hold_id = hold_id; // tagged replies are counted even when hold is off
     chunk.clocked = clocked;
@@ -2395,26 +2412,8 @@ bool AudioEngine::is_playback_or_tail_active(int tail_ms) const {
 }
 
 void AudioEngine::play_wake_chime() {
-    // Crisp 2-note ascending tone (~180 ms @ 48 kHz)
-    const int sr = 48000;
-    const int n1 = sr * 75 / 1000;
-    const int n2 = sr * 105 / 1000;
-    const int total = n1 + n2;
-    std::vector<int16_t> pcm(static_cast<size_t>(total) * 2);
-    double phase = 0.0;
-    for (int i = 0; i < total; ++i) {
-        double f = (i < n1) ? 659.25 : 987.77; // E5 -> B5
-        phase += 2.0 * kPi * f / sr;
-        int local = (i < n1) ? i : (i - n1);
-        int seg_len = (i < n1) ? n1 : n2;
-        double env = 1.0;
-        if (local < 240) env = local / 240.0;
-        else if (local > seg_len - 480) env = std::max(0.0, (seg_len - local) / 480.0);
-        int16_t v = static_cast<int16_t>(std::sin(phase) * env * 11500.0);
-        pcm[i * 2] = v;
-        pcm[i * 2 + 1] = v;
-    }
-    play_pcm(pcm.data(), static_cast<size_t>(total), sr, 2);
+    const auto& pcm = wake_feedback_pcm();
+    play_pcm(pcm.data(), pcm.size()/2, 48000, 2, false, 0, false, -1, true);
 }
 
 void AudioEngine::play_quick_command_chime() {
@@ -2428,7 +2427,7 @@ void AudioEngine::play_quick_command_chime() {
         const auto sample = static_cast<int16_t>(std::sin(phase) * envelope * 5000.0);
         pcm[i * 2] = pcm[i * 2 + 1] = sample;
     }
-    play_pcm(pcm.data(), frames, sr, 2);
+    play_pcm(pcm.data(), frames, sr, 2, false, 0, false, -1, true);
 }
 
 void AudioEngine::play_error_chime() {
@@ -2451,7 +2450,7 @@ void AudioEngine::play_error_chime() {
         pcm[i * 2] = v;
         pcm[i * 2 + 1] = v;
     }
-    play_pcm(pcm.data(), static_cast<size_t>(total), sr, 2);
+    play_pcm(pcm.data(), static_cast<size_t>(total), sr, 2, false, 0, false, -1, true);
 }
 
 void AudioEngine::play_timer_alarm() {
@@ -2690,7 +2689,7 @@ bool AudioEngine::play_alsa_fallback(PlayChunk& chunk, bool& has_chunk, size_t& 
     bool prefer_hdmi = false;
     {
         std::lock_guard<std::mutex> lk(cfg_mu_);
-        prefer_hdmi = (cfg_.effective_route() == "hdmi");
+        prefer_hdmi = !chunk.assistant && (cfg_.effective_route() == "hdmi");
     }
     const int hw_card = asound_probe.hw_card_index();
     const auto candidates = hw::select_playback_pcm_candidates(asound_probe.pcm_entries, hw_card, prefer_hdmi);
@@ -2940,7 +2939,9 @@ bool AudioEngine::play_alsa_fallback(PlayChunk& chunk, bool& has_chunk, size_t& 
                                   });
             }
             if (!running_.load() || playback_epoch_.load() != active_epoch) break;
-            if (!play_q_.empty()) {
+            if (!play_q_.empty() && play_q_.front().assistant != chunk.assistant) {
+                if (keepalive.tail_reported_done) break;
+            } else if (!play_q_.empty()) {
                 next_c = std::move(play_q_.front());
                 play_q_.pop();
                 got_next = true;
@@ -3008,6 +3009,7 @@ void AudioEngine::playback_loop() {
     size_t chunk_off = 0;
     int chunk_reopens = 0;
     std::string last_aaudio_play_err;
+    int speaker_id=0;
 
     while (running_.load()) {
         if (!has_chunk) {
@@ -3047,8 +3049,11 @@ void AudioEngine::playback_loop() {
             continue;
         }
 
-        if (!g_aa.handle) {
-            last_aaudio_play_err = "libaaudio.so not loaded";
+        bool speaker = chunk.assistant && voice_port_ && !AudioConfig::jack_inserted.load();
+        if (speaker && !speaker_id) speaker_id = voice_port_();
+        VoiceSpeakerScope speaker_scope(voice_enable_, speaker);
+        if (!g_aa.handle || (speaker && (!speaker_id || !g_aa.builder_setDeviceId || !g_aa.stream_getDeviceId))) {
+            last_aaudio_play_err = !g_aa.handle ? "libaaudio.so not loaded" : "no built-in speaker port";
             play_alsa_fallback(chunk, has_chunk, chunk_off, active_epoch, last_aaudio_play_err);
             continue;
         }
@@ -3061,6 +3066,12 @@ void AudioEngine::playback_loop() {
             continue;
         }
         g_aa.builder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
+        if (speaker) {
+            g_aa.builder_setDeviceId(b, speaker_id);
+#ifdef __ANDROID__
+            if (g_aa.builder_setContentType) g_aa.builder_setContentType(b, AAUDIO_CONTENT_TYPE_SPEECH);
+#endif
+        }
         g_aa.builder_setSampleRate(b, 48000);
         g_aa.builder_setChannelCount(b, 2);
         g_aa.builder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
@@ -3165,6 +3176,15 @@ void AudioEngine::playback_loop() {
         bool ok_stream = (chunk_off > 0)
             ? true
             : write_aaudio_silence(kWarmupFrames, active_epoch, disconnected);
+        if (speaker && ok_stream) {
+            const int actual=g_aa.stream_getDeviceId(out_s);
+            LOGI("AudioEngine","Voice output port requested=%d actual=%d",speaker_id,actual);
+            if (actual!=speaker_id) {
+                speaker_id=0; // AudioPolicy can reassign ports after a service restart.
+                disconnected=true;
+                ok_stream=false;
+            }
+        }
         if (ok_stream) {
             ok_stream = write_chunk(chunk.samples_48k_stereo, chunk_off, active_epoch, disconnected, chunk.hold_id);
         }
@@ -3194,7 +3214,11 @@ void AudioEngine::playback_loop() {
                                       });
                 }
                 if (!running_.load() || playback_epoch_.load() != active_epoch) break;
-                if (!play_q_.empty()) {
+                if (!play_q_.empty() && play_q_.front().assistant != chunk.assistant) {
+                    // Keep the next source queued for a fresh output. Drain the
+                    // current tail before closing, without a 1.2 s warm wait.
+                    if (keepalive.tail_reported_done) break;
+                } else if (!play_q_.empty()) {
                     next_c = std::move(play_q_.front());
                     play_q_.pop();
                     got_next = true;

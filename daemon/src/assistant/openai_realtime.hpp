@@ -42,11 +42,14 @@ constexpr int kCancelWatchdogMs = 2000;
 constexpr int kResponseWatchdogMs = 30000;
 constexpr int kMaxToolCallsPerSession = 24;
 constexpr size_t kMaxToolOutputBytes = 16 * 1024;
-// Barge-in turn: response.create waits for the server transcript of the committed item. When it
-// does not arrive in time (slow, disabled) the response is created anyway.
+// A gated commit requires a final transcript. A timeout drops the item without a reply.
 constexpr int kTranscriptGateMs = 5000;
+// Wait only for an already detected onset, never extend the ASR deadline.
+constexpr int kWakeOnsetWaitMs = 480;
 
 bool model_allowed(const std::string& model);
+// Maps server errors to a fixed vocabulary, safe for the settings page.
+std::string probe_rejection(const json::Value& error);
 // Strips a pasted "Bearer " prefix and every byte outside 0x21..0x7E (the key
 // travels in an HTTP header), caps at 256 chars.
 std::string sanitize_api_key(const std::string& raw);
@@ -88,6 +91,8 @@ struct SessionParams {
     json::Value tools;                  // already converted Realtime tools
     std::vector<std::string> keywords;  // transcription keywords (cleaned inside)
     std::string event_id_prefix = "evt";
+    // Local guard only. Not included in session.update or the instructions.
+    std::string wake_addresses;
 };
 
 struct ItemLedger {
@@ -99,6 +104,7 @@ struct ItemLedger {
 
 struct Diag {
     uint64_t responses = 0, tool_calls = 0, barges = 0, truncates = 0;
+    uint64_t wake_only = 0;
     uint64_t gated_turns = 0, dropped_echo = 0, dropped_empty = 0;   // transcript gate (barge-in turns)
     int64_t last_usage_total = 0, last_usage_cached = 0;
     std::string last_rate_limits;
@@ -137,7 +143,8 @@ public:
     // function_call_output per call (output is a JSON string, capped) + exactly one
     // response.create when continue_turn. Marks the pending calls as handled.
     void send_tool_results(const std::vector<std::pair<std::string, json::Value>>& results,
-                           bool continue_turn, std::vector<std::string>& tx);
+                           bool continue_turn, std::vector<std::string>& tx,
+                           const std::string& jpeg_base64 = {});
     // Local barge-in. response.cancel when a response is active (cancel_pending_),
     // then conversation.item.truncate/delete per the ledger: written_total_48k is the
     // AudioEngine's total of hold frames the device had accepted when playback was
@@ -163,6 +170,14 @@ public:
     bool appended() const { return appended_; }
     int64_t appended_ms() const { return appended_ms_; }
     bool transcript_gate_pending() const { return transcript_gate_; }
+    // Only confirmed speech latches. A tentative onset can disappear on
+    // the next mic frame; take_due then releases the final without delay.
+    void set_wake_continuation(bool confirmed, bool possible = false) {
+        if (!transcript_gate_ || create_seq_ || params_.wake_addresses.empty() ||
+            params_.turn_mode != "manual") return;
+        wake_continuation_ |= confirmed;
+        wake_possible_ = possible && !wake_continuation_;
+    }
     void mark_tools_running(bool on) { tools_running_ = on; }
     int64_t expires_at() const { return expires_at_; }
     const std::string& last_error_detail() const { return last_error_detail_; }
@@ -192,6 +207,7 @@ private:
                                                  std::vector<std::string>& tx);
     std::vector<std::string> truncate_ledger(uint64_t written_r, const std::vector<ItemLedger>& ledger);
     void roll_ledger();
+    void reset_transcript_gate();
     void discard_gated_input(std::vector<std::string>& tx);
 
     SessionParams params_;
@@ -234,9 +250,17 @@ private:
     bool transcript_done_ = false;
     // Transcript gate of a barge-in turn: commit sent, response.create withheld.
     bool transcript_gate_ = false;
+    bool wake_continuation_ = false;
+    bool wake_possible_ = false;
+    std::string deferred_wake_final_;
+    int64_t deferred_wake_ms_ = 0;
+    // The audio items already exist on this socket. Retain only the text
+    // and the IDs needed to remove an abandoned split request.
+    std::vector<std::string> wake_prefix_ids_;
+    std::string wake_prefix_;
     std::string dropped_user_item_id_; // ignore late transcription of a deleted turn
     std::string gated_item_id_;
-    int64_t gate_commit_ms_ = 0;
+    int64_t gate_commit_ms_ = -1;
     // Transcripts of the current and the previous response: an echo of the reply transcribes
     // to these words.
     std::string output_text_;

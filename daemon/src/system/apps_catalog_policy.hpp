@@ -87,6 +87,9 @@ inline bool is_protected_app_package(const std::string& pkg) {
     static constexpr const char* kProtected[] = {
         "com.openstation.launcher",
         "com.openstation.ime",
+        "com.perkthefox.station.home",
+        "com.perkthefox.station.overlay",
+        "com.yandex.io.sdk",
         kVirtualMarketPkg,
         kVirtualMusicPkg,
         "android",

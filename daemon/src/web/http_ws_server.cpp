@@ -465,6 +465,10 @@ void HttpWsServer::handle_connection(std::shared_ptr<ConnSlot> slot) {
     if (sp1 == std::string::npos || sp2 == std::string::npos) return;
 
     HttpRequest req;
+    sockaddr_in peer_addr{};
+    socklen_t peer_len = sizeof(peer_addr);
+    req.loopback = getpeername(cfd, reinterpret_cast<sockaddr*>(&peer_addr), &peer_len) == 0 &&
+                   peer_addr.sin_family == AF_INET && (ntohl(peer_addr.sin_addr.s_addr) >> 24) == 127;
     req.method = req_line.substr(0, sp1);
     std::string full_uri = req_line.substr(sp1 + 1, sp2 - sp1 - 1);
     size_t qm = full_uri.find('?');

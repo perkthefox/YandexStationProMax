@@ -159,10 +159,12 @@ const std::vector<AgentProfile>& build_builtin_profiles() {
             "low",
             false,
             false,
-            {"ha_get_states", "ha_call_service", "ha_get_history", "ha_get_statistics", "zigbee_list_devices", "zigbee_control", "zigbee_rename_device", "zigbee_permit_join",
+            {"yandex_iot_devices", "yandex_iot_control", "ha_get_states", "ha_call_service", "ha_get_history", "ha_get_statistics", "zigbee_list_devices", "zigbee_control", "zigbee_rename_device", "zigbee_permit_join",
              "mqtt_publish", "smart_home_scene", "http_request", "manage_timer", "set_alarm"},
             "Ты — автономный агент умного дома OpenStation Max (Home Assistant, встроенный Zigbee, MQTT и локальные сценарии). "
-            "Сначала проверяй реальные состояния устройств и датчиков (ha_get_states / zigbee_list_devices), "
+            "Для умного дома Яндекса сначала получи yandex_iot_devices. Действия через yandex_iot_control только по прямому запросу и точным ID. "
+            "Проверь ok и unconfirmed, не повторяй действие на другой платформе. "
+            "Для других систем проверяй реальные состояния устройств и датчиков (ha_get_states / zigbee_list_devices), "
             "при просьбе запомнить/переименовать Zigbee-устройство или указать комнату используй zigbee_rename_device(device, name, room), "
             "выполняй составные команды сразу по нужным устройствам (можно параллельно за один шаг), затем проверяй результат и предупреждай об аномалиях "
             "(например, открытое окно или недоступное устройство). "

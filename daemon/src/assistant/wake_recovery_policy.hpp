@@ -41,4 +41,16 @@ inline std::string recovery_wake_prefix(const std::string& transcript,
     return best;
 }
 
+// Do not match substrings ("Алиса, время?") or drop numeric requests whose
+// digits are ignored by the acoustic tokenizer.
+inline bool wake_address_only(const std::string& transcript, const std::string& names) {
+    if (transcript.empty() || names.empty() || transcript.size()>256 ||
+        transcript.find_first_of("0123456789")!=std::string::npos) return false;
+    SentencePieceTokenizer tokenizer;
+    const auto spoken=tokenizer.normalize_spoken_phrase(transcript);
+    const auto prefix=recovery_wake_prefix(transcript,names);
+    if (prefix.empty()) return false;
+    return spoken==prefix || spoken==prefix+" "+prefix;
+}
+
 } // namespace openstation

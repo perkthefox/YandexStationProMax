@@ -10,6 +10,13 @@
 
 namespace openstation {
 
+// Ambient track changes may arrive while the user is speaking or the screen
+// is intentionally dark. They never replace a foreground notice.
+inline bool show_track_banner(bool asleep, const std::string& mode, bool voice,
+                              bool alarm, bool notice) {
+    return !asleep && mode != "off" && !voice && !alarm && !notice;
+}
+
 enum class FaceMood {
     IdleCalm,
     IdleHappy,
@@ -843,6 +850,12 @@ inline void step_snake_arena(SnakeArenaState& s, int w, int h, float dt_sec) {
 
 inline bool sleep_shows_clock(bool asleep, bool sleep_show_clock, const std::string& mode) {
     return asleep && sleep_show_clock && mode != "off";
+}
+
+// These faces only animate the separator between minute changes.
+// Keep it still during sleep without slowing the wake-up or the minute flip.
+inline bool static_sleep_digits(bool asleep, const std::string& style) {
+    return asleep && (style == "bold" || style == "yandex1" || style == "yandex2" || style == "yandex3");
 }
 
 // Formats remaining timer seconds as {d0, d1, d2, d3} for 4-digit MM:SS (< 1h) or HH:MM (>= 1h) on the 25x16 matrix.

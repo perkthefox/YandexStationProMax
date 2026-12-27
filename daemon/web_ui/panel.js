@@ -41,7 +41,6 @@ window.createStationPanel = function({api, switchTab, showToast, pushSystemVolum
   document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>go(b.dataset.goto,b.dataset.target));
   const sections={
     sound:"Громкость, подсветка и экран станции",
-    home:"Устройства, датчики и сценарии",
     system:"Обновления, сеть и диагностика",
     plugins:"Дополнительные возможности"
   };
@@ -144,6 +143,29 @@ window.createStationPanel = function({api, switchTab, showToast, pushSystemVolum
     $("tvForm").hidden=true;$("layoutMsg").textContent="Получаю настройки ТВ…";
     try{
       const id=++layoutId;
+      $("homePicker").hidden=true;
+      const home=await api("/api/tv/home").catch(()=>null);
+      if(id!==layoutId || !$("tvLayout").open)return;
+      if(home?.newInstalled || home?.launcher==="new"){
+        $("homePicker").hidden=false;
+        $("tvHome").value=home.launcher;
+        const change=$("tvSwitch");
+        change.disabled=true;
+        $("tvHome").onchange=()=>{change.disabled=$("tvHome").value===home.launcher;};
+        change.onclick=async()=>{
+          change.disabled=true;
+          try {
+            const result=await api("/api/tv/home","POST",{launcher:$("tvHome").value});
+            if(!result.ok)throw new Error("Не удалось переключить экран");
+            showToast("Домашний экран переключён");
+            if($("tvLayout").open)editor();
+          }catch(e){$("layoutMsg").textContent=e.message;change.disabled=false;}
+        };
+        if(home.launcher==="new"){
+          $("layoutMsg").textContent="Настройки нового экрана открываются кнопкой меню на пульте.";
+          return;
+        }
+      }
       const reply=await post("layout");
       if(id!==layoutId || !$("tvLayout").open)return;
       layout=reply;
@@ -362,9 +384,10 @@ window.createStationPanel = function({api, switchTab, showToast, pushSystemVolum
       const status=ok?"online":"offline";
       if(device.dataset.status===status)return;
       device.dataset.status=status;
-      device.textContent=ok?"Станция на связи":"Нет связи";
+      device.textContent=ok?"На связи":"Нет связи";
     },
     tab(name){
+      window.stationUi?.tab(name);
       $("dashMore").classList.toggle("active",Object.keys(sections).includes(name));
       if(name==="sound")lastKey="";
       preview();
@@ -375,11 +398,13 @@ window.createStationPanel = function({api, switchTab, showToast, pushSystemVolum
         clockOffsetMs=d.time.epochMs-Date.now();
         if(Number.isFinite(d.time.utcOffsetSec))clockUtcOffsetSec=d.time.utcOffsetSec;
       }
+      window.stationUi?.sync(d, stationHHMM(), Date.now()+clockOffsetMs, clockUtcOffsetSec);
       const mockClock=document.querySelector("#tvMock strong");
       if(mockClock)mockClock.textContent=stationHHMM();
       hasTrack=!!(m.playing||m.paused||m.title);
+      $("dashCover").closest(".dash-music").toggleAttribute("data-idle",!hasTrack);
       const srcLbl=m.sourceLabel&&m.sourceType&&m.sourceType!=="idle"?m.sourceLabel:"";
-      $("dashSource").textContent=m.buffering?"Загрузка":m.playing?(srcLbl?srcLbl+" · играет":"Сейчас играет"):m.paused?(srcLbl?srcLbl+" · пауза":"На паузе"):(srcLbl||"Музыка");
+      $("dashSource").textContent=m.buffering?"Загрузка":m.playing?(srcLbl?srcLbl+" · играет":"Сейчас играет"):m.paused?(srcLbl?srcLbl+" · пауза":"На паузе"):(hasTrack?srcLbl||"Музыка":"Музыка");
       $("dashSource").classList.toggle("playing",!!m.playing&&!m.buffering);
       dashboardPlay.setAttribute("aria-label",m.playing?"Пауза":m.paused?"Продолжить":"Включить музыку");
       $("dashCover").title=[m.title,m.artist].filter(Boolean).join(" — ")||"Открыть музыку";

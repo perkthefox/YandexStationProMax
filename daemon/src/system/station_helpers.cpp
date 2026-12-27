@@ -1,5 +1,6 @@
 #include "platform/device_profile.hpp"
 #include "system/station_helpers.hpp"
+#include "system/tv_home.hpp"
 
 #include "assistant/proxy_selector.hpp"
 #include "assistant/tls_ws_client.hpp"
@@ -1150,6 +1151,17 @@ bool ensure_openstation_ime_active(bool force_select, int wait_reg_sec) {
     return true;
 }
 
+void reconcile_yaos_keyboard() {
+    const auto selected = run_argv_with_timeout(
+        {"/system/bin/settings", "get", "secure", "default_input_method"}, 4);
+    if (selected.exit_code != 0 || !is_yaos_keyboard(trim_ws_copy(selected.output))) return;
+    const auto enabled = run_argv_with_timeout(
+        {"/system/bin/settings", "get", "secure", "enabled_input_methods"}, 4);
+    if (enabled.exit_code != 0 || !restore_ime_after_cloud_sync(selected.output, enabled.output)) return;
+    const auto result = run_argv_with_timeout({"/system/bin/ime", "set", kOpenStationImeId}, 5);
+    LOGI("IME", "Reselect after YaOS sync (rc=%d)", result.exit_code);
+}
+
 bool ensure_openstation_voice_recognizer_active() {
     static constexpr const char kOpenStationRecognizer[] =
         "com.openstation.launcher/.OpenStationRecognitionService";
@@ -1157,7 +1169,8 @@ bool ensure_openstation_voice_recognizer_active() {
         {"/system/bin/settings", "get", "secure", "voice_recognition_service"}, 4);
     if (cur_res.exit_code != 0) return false;
     const std::string cur = trim_ws_copy(cur_res.output);
-    // Keep any user-installed Google/custom speech service untouched; only fill when unset.
+    // PlatformServices immediately restores its recognizer on YaOS. Keep
+    // existing providers, including explicit third-party selections, intact.
     if (!cur.empty() && cur != "null") return true;
     ShellResult put_res = run_argv_with_timeout(
         {"/system/bin/settings", "put", "secure", "voice_recognition_service", kOpenStationRecognizer}, 4);
@@ -1235,6 +1248,8 @@ void grant_post_install_app_permissions(const std::string& pkg_name, bool launch
             run_argv_with_timeout({"/system/bin/pm", "grant", "--user", "0", pkg_name, perm}, 5);
         }
         for (const char* op : kLauncherOps) {
+            if (std::strcmp(op,"SYSTEM_ALERT_WINDOW") == 0 &&
+                file_exists_plain("/data/local/openstation/.restore_classic_overlay")) continue;
             run_argv_with_timeout({"/system/bin/appops", "set", pkg_name, op, "allow"}, 5);
         }
         ShellResult inm = run_argv_with_timeout({"/system/bin/settings", "get", "secure", "install_non_market_apps"}, 4);
@@ -1248,17 +1263,9 @@ void grant_post_install_app_permissions(const std::string& pkg_name, bool launch
             run_argv_with_timeout({"/system/bin/settings", "put", "secure", "location_mode", "3"}, 4);
             LOGI("BLE", "Enabled secure location_mode=3 for Android BLE remote scanning");
         }
-        ShellResult home_res = run_argv_with_timeout(
-            {"/system/bin/cmd", "package", "set-home-activity", "com.openstation.launcher/.MainActivity"}, 8);
-        if (home_res.exit_code != 0) {
-            run_argv_with_timeout(
-                {"/system/bin/pm", "set-home-activity", "com.openstation.launcher/.MainActivity"}, 8);
-        }
-        if (launch_home_if_launcher) {
-            run_argv_with_timeout(
-                {"/system/bin/am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME",
-                 "-n", "com.openstation.launcher/.MainActivity"}, 10);
-        }
+        const bool use_new = tv_home::is_new() && tv_home::resolves(true, true);
+        tv_home::set_default(use_new);
+        if (launch_home_if_launcher) tv_home::display(use_new);
         return;
     }
     if (pkg_name == "cf.playhi.freezeyou") {

@@ -1,4 +1,5 @@
 #include "hw/input_monitor.hpp"
+#include "platform/device_profile.hpp"
 #include "hw/remote_keys.hpp"
 #include "utils/logger.hpp"
 
@@ -124,6 +125,13 @@ void InputMonitor::scan_devices() {
             match = true;
             sync_switches(fd, role);
         } else if (sname.find("rotary-volume") != std::string::npos) {
+            // Max's vendor keylayout intentionally leaves codes 104/109
+            // unmapped. IO SDK already owns the wheel, including acceleration
+            // and feedback. Do not steal it or classify it as a BLE remote.
+            if (platform::current_profile().kind == platform::DeviceKind::Max) {
+                ::close(fd);
+                continue;
+            }
             role = DevRole::Rotary;
             match = true;
             // Exclusively grab rotary encoder so Android InputReader does not see phantom PAGE_UP/PAGE_DOWN

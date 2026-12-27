@@ -747,6 +747,7 @@ json::Value DaemonConfig::to_json() const {
     ast["agentModel"] = Value::make_str(assistant.agent_model);
     ast["quickCommands"] = Value::make_bool(assistant.quick_commands);
     ast["quickMusicCommands"] = Value::make_bool(assistant.quick_music_commands);
+    ast["quickLightCommands"] = Value::make_bool(assistant.quick_light_commands);
     ast["voiceVolumeStep"] = Value::make_int(assistant.voice_volume_step);
     ast["geminiProxyHost"] = Value::make_str(assistant.gemini_proxy_host);
     ast["voiceName"] = Value::make_str(assistant.voice_name);
@@ -782,6 +783,7 @@ json::Value DaemonConfig::to_json() const {
     ast["openaiOauthRealtimeModel"] = Value::make_str(assistant.openai_oauth_realtime_model);
     ast["openaiOauthVoice"] = Value::make_str(assistant.openai_oauth_voice);
     ast["openaiOauthModel"] = Value::make_str(assistant.openai_oauth_model);
+    ast["fastRealtimeFollowup"] = Value::make_bool(assistant.fast_realtime_followup);
     ast["openaiOauthProxy"] = Value::make_str(assistant.openai_oauth_proxy);
     {
         Value mn = Value::make_arr();
@@ -860,6 +862,7 @@ json::Value DaemonConfig::to_json() const {
 
     Value yiot = Value::make_obj();
     yiot["enabled"] = Value::make_bool(yandex_iot.enabled);
+    yiot["nativeEnabled"] = Value::make_bool(yandex_iot.native_enabled);
     yiot["token"] = Value::make_str(yandex_iot.token);
     root["yandexIot"] = std::move(yiot);
 
@@ -1083,6 +1086,7 @@ void DaemonConfig::from_json(const json::Value& v) {
         if (auto* x = ast->get("mode"); x && x->is_str()) assistant.mode = x->as_str();
         if (auto* x = ast->get("quickCommands"); x && x->is_bool()) assistant.quick_commands = x->as_bool();
         if (auto* x = ast->get("quickMusicCommands"); x && x->is_bool()) assistant.quick_music_commands = x->as_bool();
+        if (auto* x = ast->get("quickLightCommands"); x && x->is_bool()) assistant.quick_light_commands = x->as_bool();
         if (auto* x = ast->get("voiceVolumeStep"); x && x->is_num()) assistant.voice_volume_step = x->as_int(10);
         if (auto* x = ast->get("name"); x && x->is_str()) assistant.name = x->as_str();
         if (auto* x = ast->get("wakePhrase"); x && x->is_str()) assistant.wake_phrase = x->as_str();
@@ -1181,6 +1185,7 @@ void DaemonConfig::from_json(const json::Value& v) {
         if (auto* x = ast->get("openaiOauthRealtimeModel"); x && x->is_str() && !x->as_str().empty()) assistant.openai_oauth_realtime_model = x->as_str();
         if (auto* x = ast->get("openaiOauthVoice"); x && x->is_str() && !x->as_str().empty()) assistant.openai_oauth_voice = x->as_str();
         if (auto* x = ast->get("openaiOauthModel"); x && x->is_str() && !x->as_str().empty()) assistant.openai_oauth_model = x->as_str();
+        if (auto* x = ast->get("fastRealtimeFollowup"); x && x->is_bool()) assistant.fast_realtime_followup = x->as_bool();
         if (auto* x = ast->get("openaiOauthProxy"); x && x->is_str()) assistant.openai_oauth_proxy = x->as_str();
         if (auto* mn = ast->get("memoryNotes"); mn && mn->is_arr()) {
             assistant.memory_notes.clear();
@@ -1279,6 +1284,7 @@ void DaemonConfig::from_json(const json::Value& v) {
     }
 
     if (auto* yiot = v.get("yandexIot"); yiot && yiot->is_obj()) {
+        if (auto* x = yiot->get("nativeEnabled"); x && x->is_bool()) yandex_iot.native_enabled = x->as_bool();
         if (auto* x = yiot->get("enabled"); x && x->is_bool()) yandex_iot.enabled = x->as_bool();
         if (auto* clr = yiot->get("clearToken"); clr && clr->is_bool() && clr->as_bool()) {
             yandex_iot.token.clear();

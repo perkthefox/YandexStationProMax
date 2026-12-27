@@ -24,6 +24,21 @@ int main() {
     assert(should_select_openstation_ime("", all_imes));
     assert(should_select_openstation_ime("null\n", all_imes));
     assert(should_select_openstation_ime("ru.yandex.androidkeyboard.tv/.LatinIme", all_imes));
+    // YaOS re-selects its still-installed IME when the cloud client signs in.
+    const std::string yaos = "com.yandex.tv.keyboard/.YaOSKeyboardService";
+    const std::string other = "com.yandex.tv.keyboard.extra/.UserKeyboard";
+    const auto registered = all_imes + yaos + "\n" + other + "\n";
+    assert(should_select_openstation_ime(yaos, registered));
+    assert(!should_select_openstation_ime(kOpenStationImeId, registered));
+    assert(!should_select_openstation_ime(other, registered));
+    assert(!should_select_openstation_ime(yaos, yaos));
+    using openstation::restore_ime_after_cloud_sync;
+    assert(restore_ime_after_cloud_sync(yaos + "\n", std::string(kOpenStationImeId) + ":" + yaos));
+    assert(restore_ime_after_cloud_sync("com.yandex.tv.keyboard/com.yandex.tv.keyboard.YaOSKeyboardService", registered));
+    assert(!restore_ime_after_cloud_sync(yaos, yaos));
+    assert(!restore_ime_after_cloud_sync(other, registered));
+    assert(!restore_ime_after_cloud_sync("", registered));
+    assert(!restore_ime_after_cloud_sync(kOpenStationImeId, registered));
     assert(should_select_openstation_ime("com.missing.ime/.Service", all_imes));
     assert(!should_select_openstation_ime(kOpenStationImeId, all_imes));
     assert(!should_select_openstation_ime("com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", all_imes));

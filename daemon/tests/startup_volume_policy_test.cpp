@@ -1,9 +1,24 @@
 #include "system/startup_volume_policy.hpp"
+#include "hw/max_hdmi_parameters.hpp"
 
 #include <cassert>
 
 int main() {
     using namespace openstation;
+    using namespace std::literals;
+    assert(max_hdmi_parameters(false, 40) == "Audio hdmi-out mute=0;speaker_mute=1"sv);
+    assert(max_hdmi_parameters(true, 10) == "Audio hdmi-out mute=0;speaker_mute=0"sv);
+    assert(max_hdmi_parameters(false, 0) == "Audio hdmi-out mute=1;speaker_mute=1"sv);
+    AlertVolumeRestore restore;
+    restore.begin(0);
+    restore.user_changed();
+    assert(!restore.finish());
+    restore.begin(0);
+    restore.begin(70);
+    assert(restore.finish()==0);
+    assert(!restore.finish());
+    restore.begin(55);
+    assert(restore.finish()==55);
     assert(stale_volume_event(1000, 1002, 1020));
     assert(!stale_volume_event(0, 1002, 1020));
     assert(!stale_volume_event(1002, 1002, 1020));

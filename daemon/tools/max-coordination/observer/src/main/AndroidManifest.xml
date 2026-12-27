@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="com.yandex.io.sdk" />
+    </queries>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        tools:targetApi="s"
+        android:dataExtractionRules="@xml/no_backup"
+        android:icon="@android:drawable/ic_menu_info_details"
+        android:label="Проверка выбора колонки">
+        <service
+            android:name=".PairObserver"
+            android:exported="true"
+            android:foregroundServiceType="shortService"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

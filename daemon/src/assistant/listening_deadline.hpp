@@ -22,14 +22,22 @@ inline bool finishing_live_input(bool openai, bool speaking, bool pending, int r
     return age <= stream_end_pause_ms(vad_ms, !openai) + 110;
 }
 
+// Only the first question after a wake gets this interval. Conversations
+// and push-to-talk keep their own configured windows.
+inline int openai_listening_wait_sec(int follow_up_sec, bool had_interaction, bool wake) {
+    if (had_interaction) return std::max(1, follow_up_sec);
+    return wake ? 5 : std::max(8, follow_up_sec);
+}
+
 // Manual-turn input has no transcript until the utterance is committed. Keep
 // the window anchored to the end of playback, not each energy spike. Speech
 // already in progress may finish, but even continuous noise has a hard limit.
 inline bool openai_listening_deadline_expired(std::chrono::steady_clock::duration idle,
                                              std::chrono::steady_clock::duration elapsed,
                                              int follow_up_sec, bool had_interaction,
-                                             bool speech_pending, bool finishing = false) {
-    const int wait = had_interaction ? std::max(1, follow_up_sec) : std::max(8, follow_up_sec);
+                                             bool speech_pending, bool finishing = false,
+                                             bool wake = false) {
+    const int wait = openai_listening_wait_sec(follow_up_sec, had_interaction, wake);
     if (elapsed >= std::chrono::seconds(std::max(30, wait))) return true;
     return !finishing && (idle >= std::chrono::seconds(wait) ||
            (!speech_pending && elapsed >= std::chrono::seconds(wait)));

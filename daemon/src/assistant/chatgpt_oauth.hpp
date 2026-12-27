@@ -59,13 +59,20 @@ std::string canonical_model(const std::string& model);
 std::vector<std::string> parse_codex_models_catalog(const std::string& body);
 std::string extract_codex_http_error(const std::string& body);
 bool realtime_model_allowed(const std::string& model);
+// Diagnostic names never make a model selectable in normal operation.
+bool realtime_probe_model_allowed(const std::string& model);
 std::string canonical_realtime_model(const std::string& model);
+// The empty attempt means a bare {} payload, never allowed for an exact-model probe.
+std::vector<std::string> realtime_model_attempts(const std::string& requested, bool strict);
+bool resolve_realtime_mint_model(const std::string& attempted, const std::string& server_model,
+                                 bool strict, std::string& effective);
 std::string canonical_realtime_voice(const std::string& voice);
 std::string sanitize_proxy(const std::string& raw);
 bool base64url_decode(std::string_view in, std::string& out);
 bool parse_jwt_claims(const std::string& jwt, JwtClaims& out);
 bool parse_codex_sse(const std::string& sse_body, CodexTurnResult& out);
-json::Value build_realtime_client_secret_body(const std::string& model, const std::string& voice);
+json::Value build_realtime_client_secret_body(const std::string& model, const std::string& voice,
+                                               bool strict_model = false);
 bool parse_realtime_client_secret_response(const std::string& body,
                                            std::string& out_value,
                                            std::string& out_model,
@@ -110,6 +117,9 @@ public:
     // Mints a short-lived OpenAI Realtime ephemeral key (ek_...) using the user's
     // ChatGPT Plus/Pro OAuth token so the station can run the native speech-to-speech
     // OpenAI Realtime voice model directly over Smart DNS or direct route.
+    // Strict probes use the current login once and leave normal availability untouched.
+    // If effective_model is empty on strict success, the server omitted the model:
+    // connect with requested_model and verify the actual model on the socket.
     bool mint_realtime_ephemeral_key(const std::string& requested_model,
                                      const std::string& voice,
                                      const std::string& proxy_mode,
@@ -117,7 +127,8 @@ public:
                                      std::string& out_effective_model,
                                      std::vector<std::string>& out_connect_hosts,
                                      std::string& out_err,
-                                     const std::atomic<bool>* abort_req = nullptr);
+                                     const std::atomic<bool>* abort_req = nullptr,
+                                     bool strict_model = false);
     void mark_realtime_unavailable(const std::string& reason);
     void reset_realtime_availability();
     std::vector<std::string> candidate_connect_hosts(const std::string& proxy_mode,
@@ -177,7 +188,8 @@ private:
                       const std::atomic<bool>* abort_req,
                       int& out_status,
                       std::string& out_body,
-                      std::string& out_err);
+                      std::string& out_err,
+                      bool single_attempt = false);
     bool perform_get(const std::string& url,
                      const std::string& target_host,
                      const std::string& proxy_mode,

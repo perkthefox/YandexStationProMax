@@ -1,0 +1,403 @@
+/* Shared Station Home surfaces. Include after the individual control styles. */
+:root {
+  color-scheme: dark;
+  --bg:#10141c;
+  --card:#1c2330;
+  --surface:var(--card);
+  --surface-2:#293342;
+  --well:#121923;
+  --line:#323d4d;
+  --border:var(--line);
+  --text:#f8faff;
+  --muted:#b7c0cf;
+  --text-dim:var(--muted);
+  --faint:#95a3b8;
+  --accent:#91d4ff;
+  --accent-rgb:145,212,255;
+  --accent-soft:rgba(var(--accent-rgb),.13);
+  --accent-glow:rgba(var(--accent-rgb),.18);
+  --primary:var(--accent);
+  --primary-ink:#0c2436;
+  --accent-ink:var(--primary-ink);
+  --accent2:#b8dfff;
+  --gold:#f2ca8b;
+  --warn:var(--gold);
+  --ok:#7dd8b7;
+  --radius:22px;
+  --gutter:clamp(20px,3.3vw,54px);
+  --space:18px;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",Roboto,Arial,sans-serif;
+  scrollbar-color:#3a4659 transparent;
+}
+html {scroll-padding:26px 0 96px}
+body {font-family:var(--font);font-variant-numeric:tabular-nums;background:var(--bg);color:var(--text)}
+body :is(button,input,select,textarea,summary,a,[tabindex]):focus-visible {
+  outline:3px solid var(--accent);outline-offset:3px
+}
+body button,body summary {transition:background-color .16s,border-color .16s,color .16s,opacity .16s}
+body button:not(:disabled),body summary {cursor:pointer}
+body button:disabled {cursor:default}
+body .app {background:var(--bg)}
+.app .sidebar {
+  flex:0 0 clamp(224px,18vw,266px);width:auto;
+  padding:35px 16px 21px;gap:42px;
+  background:#141a24;border-right-color:rgba(207,227,255,.07);
+  scrollbar-width:thin
+}
+.sidebar .brand {gap:11px;padding:0 10px;font-size:1.13rem;letter-spacing:-.04em;font-weight:650;white-space:nowrap}
+.sidebar .brand strong {color:var(--text);font-weight:550}
+.sidebar .brand img {border-radius:13px;width:38px;height:38px}
+.side-nav {gap:6px}
+.side-nav .nav-group-title {font-size:.77rem;letter-spacing:.025em;font-weight:550;color:var(--faint);margin:29px 15px 7px}
+.sidebar .side-nav .tab {letter-spacing:-.012em;font-size:.95rem;min-height:47px;gap:13px;padding:11px 15px;border-radius:14px;color:#c5cfdd}
+.sidebar .side-nav .tab svg {color:#a7b6cb;stroke-width:1.7}
+.sidebar .side-nav .tab:hover {background:#202939;color:var(--text)}
+.sidebar .side-nav .tab.active {background:#27384a;color:var(--accent);font-weight:600}
+.sidebar .side-nav .tab.active svg {color:inherit}
+.main .appbar,.main .content {max-width:1260px;padding-inline:var(--gutter)}
+.main .appbar {padding-top:31px;gap:11px}
+.page-heading {flex:1;min-width:0;display:flex;align-items:center;gap:19px}
+.appbar .page-title {flex:0 1 auto;letter-spacing:-.041em;line-height:1.18;font-weight:640;font-size:clamp(1.7rem,2.4vw,2.15rem)}
+.main .content,body.tab-overview .main .content {padding-top:25px;padding-bottom:44px}
+#dashDevice {gap:8px;font-size:.83rem;color:var(--muted);white-space:nowrap}
+#dashDevice::before {width:6px;height:6px}
+#dashDevice[data-status=online]::before {background:var(--ok);box-shadow:0 0 0 4px #7dd8b711}
+.appbar .bar-action,#findSettings,#dashEdit {
+  color:#d5deeb;background:#1a222f;min-height:42px;border:1px solid #293445;
+  border-radius:14px;padding-inline:15px;gap:9px;font-size:.89rem;font-weight:500;justify-content:center
+}
+.appbar .bar-action:hover,#quickMenu[open] summary,#findSettings:hover,#dashEdit:hover {background:#263345;color:white}
+.appbar #dashEdit {width:42px;min-width:42px;padding:0}
+#dashEdit svg {width:18px;height:18px}
+body:not(.tab-overview) #dashEdit {display:none}
+#findSettings {color:var(--muted)}
+#findSettings kbd {font:500 .76rem var(--font);border-radius:6px;background:#293344;padding:3px 6px;margin-left:12px}
+#quickMenu .quick-menu,body dialog,.app .mini-player {background:var(--card);border:1px solid #39465b;border-radius:var(--radius)}
+#quickMenu .quick-menu,body dialog {color:var(--text);box-shadow:0 22px 65px #03091066}
+#quickMenu .quick-menu {top:calc(100% + 10px);padding:16px}
+body dialog::backdrop {background:#040911a8;backdrop-filter:blur(8px)}
+#homePicker {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:20px}
+#homePicker select {flex:1;min-width:min(100%,165px)}
+#homePicker .btn {padding:10px 16px}
+#homePicker label {font-size:.92rem;color:var(--muted)}
+#homePicker button:not(:disabled) {background:var(--accent);color:var(--accent-ink)}
+
+/* The same horizon, clock and typography as the TV. */
+.vista {
+  position:relative;isolation:isolate;
+  display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr auto;
+  align-items:start;gap:20px;overflow:hidden;
+  min-height:clamp(200px,16vw,245px);margin-bottom:var(--space);
+  background:#29384b url("/station-dusk.webp") center 35%/cover no-repeat;
+  border-radius:calc(var(--radius) + 4px);
+  box-shadow:inset 0 0 0 1px #ffffff12;
+  padding:clamp(24px,2.4vw,35px);
+  color:white
+}
+.vista::before {
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(90deg,rgba(8,18,31,.49),transparent 40%,transparent 62%,rgba(8,18,31,.32)),
+             linear-gradient(0deg,#111b2b6b,transparent 65%)
+}
+.vista-clock,.vista-extra {display:grid;gap:6px;min-width:0;text-shadow:0 2px 14px #0003}
+.vista-clock time {font-size:clamp(3.2rem,4.7vw,5rem);line-height:1;letter-spacing:-.064em;font-weight:300}
+.vista-clock span,.vista-extra>span {font-size:1.04rem;line-height:1.26;letter-spacing:-.015em}
+.vista-extra {text-align:right;justify-self:end}
+.vista-degrees {display:flex;align-items:center;justify-content:end;gap:11px;font-size:2.28rem;letter-spacing:-.04em;font-weight:480}
+#skyIcon {display:flex;color:#b5e3ff}
+#skyIcon svg {width:34px;height:34px}
+.vista .dash-links {grid-column:1/-1;gap:9px;margin:0;padding:0;justify-content:start;flex-wrap:wrap}
+.vista .dash-links button {
+  min-height:41px;gap:9px;padding:8px 15px;border-radius:16px;
+  background:rgba(17,29,44,.68);color:#fff;border:1px solid #dfefff30;backdrop-filter:blur(18px);
+  font-size:.91rem;letter-spacing:-.01em
+}
+.vista .dash-links button:hover {background:rgba(40,65,88,.87)}
+.vista .dash-links button svg {width:19px;height:19px;color:var(--accent);stroke-width:1.75}
+.vista .dash-links button:last-child svg {color:var(--gold)}
+#dashGrid {--pad:clamp(20px,1.87vw,28px);gap:var(--space)}
+#dashGrid .dash-heading {font-size:1.28rem;letter-spacing:-.023em;font-weight:600;margin:11px 0 -2px}
+#dashGrid .dash-tile,#dashGrid .dash-four button,.app .card,.app .glass-container {
+  background:var(--card);border-radius:var(--radius);
+  border:1px solid rgba(214,231,255,.063);
+  box-shadow:none
+}
+#dashGrid .dash-music {padding:20px 24px;min-height:188px;gap:24px;
+  background:linear-gradient(120deg,#253143 0%,var(--card) 72%)}
+#dashGrid #dashCover {width:29%;max-width:162px;border-radius:15px;box-shadow:0 6px 20px #0002}
+#dashGrid .dash-meta strong {font-size:clamp(1.33rem,1.8vw,1.65rem);letter-spacing:-.03em;line-height:1.25}
+#dashGrid #dashSource {font-size:.83rem;color:var(--accent)}
+#dashGrid .dash-meta [data-mini=artist] {font-size:.91rem;color:var(--muted)}
+#dashGrid .dash-meta {display:flex;flex-direction:column;justify-content:center;min-height:154px}
+#dashGrid .dash-volume {padding:18px 22px;gap:10px}
+#dashGrid #dashPercent {font-size:clamp(2.5rem,4vw,3.65rem);font-weight:450;letter-spacing:-.055em}
+#dashGrid #dashMute {border-radius:12px;background:#ffffff0b;min-height:38px;font-size:.8rem}
+#dashGrid #dashMute[aria-pressed=true] {background:var(--accent-soft);color:var(--accent)}
+#dashGrid .dash-controls button:hover,#dashGrid .dash-fader button:hover {background:var(--surface-2)}
+#dashGrid .dash-controls [data-mini=play],#btnMusicPlayPause,.mini-player .mini-play {
+  color:var(--primary-ink);background:var(--primary);border-color:transparent;box-shadow:none
+}
+#dashGrid .dash-controls [data-mini=play]:hover,#btnMusicPlayPause:hover {background:#b6e4ff;filter:none}
+#dashGrid #dashVol {--fill:linear-gradient(to right,var(--accent) var(--volume,0%),#3c4a60 var(--volume,0%))}
+.dash-four {gap:var(--space)}
+#dashGrid .dash-four button {padding:18px 21px;min-width:0;letter-spacing:-.012em}
+#dashGrid .dash-four svg {width:26px;height:26px;stroke-width:1.8;color:var(--accent)}
+#dashGrid .dash-four small {font-size:.86rem;font-weight:450}
+#dashGrid .dash-four [data-target="tmKind"] svg {color:var(--gold)}
+#dashGrid .dash-four [aria-pressed=true] {--on-color:var(--accent);--muted:#c7dceb;background:#23384b}
+#dashGrid .dash-four [data-fire="btnQuickAlice"] {--muted:#b7c0cf;background:var(--card)}
+#dashGrid .dash-four [data-fire="btnQuickAlice"][aria-pressed=true] {background:#23384b}
+#dashGrid .dash-four button:hover,#dashGrid .dash-screen:hover {background:#293649;filter:none}
+#dashGrid .dash-screen canvas {border-radius:14px}
+#dashGrid .dash-tv>small,#dashGrid .dash-screen small,#dashGrid .dash-volume label {letter-spacing:-.015em;font-weight:600}
+#dashGrid .dash-tv button {font-size:.925rem;letter-spacing:-.01em;min-height:45px}
+#dashGrid .dash-tv button b {color:var(--accent);font-size:1.28rem}
+
+/* Section navigation and shared forms */
+.station-jumps {
+  display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:20px;
+}
+.station-jumps button {
+  border:1px solid #2d394b;background:transparent;border-radius:22px;white-space:nowrap;
+  min-height:38px;color:var(--muted);padding:8px 15px;font-size:.885rem;font-weight:510
+}
+.station-jumps button:hover {border-color:#5c7790;color:var(--text);background:var(--surface-2)}
+.content .grid-2,.content .stack {gap:var(--space)}
+.app .card {padding:clamp(20px,1.9vw,28px)}
+.app .card h2 {letter-spacing:-.026em;font-weight:610;font-size:1.24rem;line-height:1.29}
+.app .card h3 {letter-spacing:-.013em;font-weight:590}
+.app .card .hint {color:var(--muted);font-size:.875rem;line-height:1.52}
+.app .card .form-row>label {line-height:1.4;letter-spacing:-.006em;color:#d7dfeb}
+.app .card .form-row>label>span {color:var(--accent)}
+body :is(input[type="time"],input[type="url"],input[type="text"],input[type="password"],input[type="number"],input[type="search"],textarea,select) {
+  color:var(--text);background-color:var(--well);border:1px solid #364357;border-radius:12px;
+  min-height:44px;letter-spacing:0
+}
+body :is(input,textarea,select):focus {border-color:var(--accent)}
+body .seg-group {background:var(--well);border-color:#303c4d;border-radius:14px;padding:4px}
+body .seg {border-radius:10px;font-size:.87rem;font-weight:500;min-height:32px;color:var(--muted)}
+body .seg.active,body .seg[aria-pressed=true] {color:var(--accent);background:#263c50}
+body .btn:not(.btn-accent,.btn-danger,.active,:disabled),body .app-tile {background:var(--surface-2);color:var(--text)}
+body .btn:not(.btn-accent,.btn-danger,:disabled):hover,body .app-tile:hover {background:#354256;border-color:transparent}
+body .btn {font-weight:550;letter-spacing:-.007em}
+body .btn-accent {background:var(--primary);color:var(--primary-ink);font-weight:620}
+body .btn-accent:not(:disabled):hover {background:#b3e3ff;color:var(--primary-ink)}
+body .btn-accent .sp-ico {filter:brightness(.14)}
+body .status-banner {border-radius:13px;font-size:.875rem;line-height:1.5}
+body .status-banner.live {background:var(--accent-soft);border-color:#a1dbfa29;color:var(--accent)}
+body .status-banner.ok {border-color:#7dd8b72b;color:#a8e8d1;background:#7dd8b710}
+body .status-banner.warn {border-color:#f2ca8b33;color:var(--gold);background:#f2ca8b10}
+body :is(.settings-fold,.adv-details)>summary {font-size:.94rem;letter-spacing:-.006em;color:var(--text)}
+body .settings-fold[open]>summary {color:var(--accent)}
+#quickMenu .quick-menu .btn:not(.btn-danger) {background:transparent}
+#quickMenu .quick-menu .btn:not(.btn-danger):hover {background:var(--surface-2)}
+body .mini-player {background:var(--card);border-color:var(--border)}
+body .mini-player .mini-progress {background:#3c4d60}
+body .mini-player .mini-progress>div {background:var(--accent)}
+body .app .dpad {
+  border-radius:50%;background:radial-gradient(circle,#253449 25%,#202e40 55%,#263344);
+  border:1px solid #435368;gap:8px;padding:14px;margin:21px auto 24px;
+  box-shadow:inset 0 2px 6px #ffffff08,0 6px 21px #060e1b40
+}
+body .dpad .btn.dpad-btn:not(.btn-accent) {background:transparent;color:var(--accent);border:0}
+body .dpad .btn.dpad-btn:not(.btn-accent):hover {background:var(--accent-soft)}
+body .dpad .btn.dpad-btn.btn-accent {background:var(--primary);color:var(--primary-ink)}
+#homeStudio .house-presets button,.favorite-grid .favorite-rule:not(:disabled) {background:#25364a;color:#fff}
+#homeStudio .house-presets button:nth-child(2) {background:#233341}
+#homeStudio .house-presets button:nth-child(3) {background:#302e32}
+#homeStudio .house-presets button:hover {background:#30465e}
+.favorite-grid .favorite-rule:not(:disabled) small,.favorite-sensor strong {color:var(--accent)}
+#tab-overview .dash-meta .player-seek-row {gap:8px}
+#tab-music .player__thumb .player__img {border-radius:16px}
+#tab-music .player__legend__title {letter-spacing:-.026em}
+#tab-music #fkPanel {padding:0}
+#tab-music .player__controls__play svg path {fill:var(--primary-ink)}
+#homePicker[hidden],.station-jumps[hidden] {display:none!important}
+#settingsResults button,.panel-sheet .order-line,.panel-sheet .shop-item {border-color:var(--line)}
+#moreButtons button {color:var(--text)}
+body .modal-content,body .settings-copy,body .health-problem {border-radius:17px}
+body .wizard-modal {color:var(--text)}
+body .panel-sheet {background:var(--card)}
+body .setting-match {outline:2px solid var(--accent);outline-offset:3px}
+#tab-plugins .pl-card {border-radius:var(--radius);background:var(--card)}
+#tab-plugins .pl-card :is(h2,h3) {letter-spacing:-.02em}
+body.spotify-pane {background:transparent}
+body.spotify-pane .sp-caption {color:var(--accent)}
+body.spotify-pane .sp-art,body.spotify-pane .sp-item {border-radius:16px;background:var(--surface-2)}
+body.station-connect {--a:var(--accent);background:var(--bg);color:var(--text)}
+.station-connect .brand i {background:url("/station-mark.svg") center/contain no-repeat;box-shadow:none;width:38px;height:38px;border-radius:0}
+.station-connect :is(article,.hero,section#guest) {background:var(--card);border-color:var(--border)}
+.station-connect p {color:var(--muted)}
+.station-connect nav .selected {background:var(--accent-soft);color:var(--accent)}
+.station-connect button.accent {background:var(--primary);color:var(--primary-ink)}
+
+/* Compact layouts. The section controls wrap rather than hiding behind swipes. */
+@media(max-width:1180px){
+  #findSettings kbd {display:none}
+  #dashGrid .dash-volume {padding-inline:18px}
+  #dashGrid .dash-music {padding:18px;gap:18px}
+  #dashGrid .dash-meta {min-height:140px}
+  #dashGrid .dash-four button {padding:17px}
+}
+@media(min-width:761px) and (max-width:930px){
+  .app .sidebar {flex-basis:194px;padding-inline:11px}
+  .sidebar .brand {font-size:1rem;gap:9px;padding-inline:6px}
+  .sidebar .side-nav .tab {font-size:.9rem;gap:10px;padding-inline:10px}
+  .page-heading {display:grid;gap:5px}
+  #dashGrid .dash-four {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:1050px){
+  #findSettings {padding:0;width:42px}
+  #dashGrid .dash-music,#dashGrid .dash-volume {grid-column:span 12}
+  #dashGrid .dash-volume {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px 12px;align-items:center}
+  #dashGrid .dash-volume .row-between {display:contents}
+  #dashGrid .dash-fader {grid-column:1/-1}
+  #dashGrid #dashMute {grid-column:3;grid-row:1}
+  #dashGrid #dashPercent {font-size:1.55rem}
+}
+@media(max-width:880px){
+  #quickMenu .bar-action {padding:0;width:42px}
+  #dashGrid .dash-screen,#dashGrid .dash-tv {grid-column:span 12}
+}
+@media(max-width:760px){
+  :root {--gutter:16px;--radius:19px;--space:13px}
+  html {scroll-padding:90px 0 160px}
+  .app .main {padding-bottom:calc(161px + env(safe-area-inset-bottom))}
+  :is(.tab-overview,.tab-music,.no-track) .app .main {padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+  .main .appbar {padding:14px var(--gutter);background:#10141cf2;border-color:#263244;backdrop-filter:blur(18px);gap:7px}
+  .appbar .bar-action,#findSettings,#dashEdit {min-height:40px;min-width:40px;border-radius:13px;width:40px}
+  .page-heading {display:grid;gap:5px}
+  .appbar .page-title {font-size:clamp(1.235rem,5.3vw,1.5rem);line-height:1.2}
+  .appbar #dashDevice {gap:7px;font-size:.75rem;margin-left:2px}
+  .main .content,body.tab-overview .main .content {padding-top:15px;padding-bottom:24px}
+  .app .bottom-nav {background:#151c27f5;border-top:1px solid var(--line);backdrop-filter:blur(24px)}
+  .bottom-nav button .pill,#mobTabAlice .pill {height:29px;width:44px;border-radius:13px;margin:0;color:inherit;background:transparent;box-shadow:none}
+  .bottom-nav button.active .pill,#mobTabAlice.active .pill {color:var(--accent);background:var(--accent-soft);box-shadow:none}
+  #mobTabAlice .ico {width:23px;height:23px}
+  .bottom-nav button.active {color:var(--accent)}
+  .vista {min-height:171px;gap:21px;padding:20px;border-radius:21px;background-position:50% 35%}
+  .vista-clock time {font-size:clamp(2.5rem,10vw,3rem)}
+  .vista-extra {gap:5px}
+  .vista-degrees {font-size:1.62rem;gap:7px}
+  #skyIcon svg {width:25px;height:25px}
+  .vista-clock span,.vista-extra>span {font-size:.84rem;line-height:1.32}
+  .vista .dash-links {gap:6px}
+  .vista .dash-links button {justify-content:center;flex:1;padding:8px 6px;min-height:39px;font-size:.81rem;gap:5px;border-radius:13px}
+  .vista .dash-links button svg {width:17px;height:17px}
+  #dashGrid {--pad:18px}
+  #dashGrid .dash-heading {font-size:1.14rem;margin:10px 0 0}
+  #dashGrid #dashCover {width:29%;max-width:142px}
+  #dashGrid .dash-music {padding:16px;gap:16px;min-height:0}
+  #dashGrid .dash-meta {min-height:0}
+  #dashGrid .dash-meta strong {font-size:1.22rem}
+  #dashGrid .dash-meta [data-mini=artist],#dashGrid #dashSource {font-size:.8rem}
+  #dashGrid .dash-volume {padding:13px 15px;gap:3px 8px}
+  #dashGrid #dashPercent {font-size:1.39rem;min-height:38px}
+  #dashGrid .dash-volume label {font-size:1rem}
+  #dashGrid .dash-four {gap:var(--space);grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dashGrid .dash-four button {padding:15px;font-size:.94rem}
+  #dashGrid .dash-four svg {width:24px;height:24px;margin-bottom:7px}
+  #dashGrid .dash-four small {font-size:.81rem}
+  #dashGrid .dash-four button::after {top:16px;right:15px}
+  #dashGrid .dash-screen canvas {max-width:49%}
+  .station-jumps {gap:7px;margin:1px 0 15px}
+  .station-jumps button {padding:8px 13px;font-size:.84rem}
+  .app .card {padding:18px}
+  .app .card h2 {font-size:1.14rem}
+  body :is(input[type="time"],input[type="url"],input[type="text"],input[type="password"],input[type="number"],input[type="search"],textarea,select) {font-size:16px}
+  .app .card .hint {font-size:.84rem}
+  #homePicker select {flex-basis:60%}
+  #homePicker button {width:100%}
+}
+@media(max-width:460px){
+  #dashGrid .dash-music {gap:13px}
+  #dashGrid .dash-controls {gap:0;justify-content:space-between}
+  #dashGrid .dash-controls button {width:32px;height:34px;flex-basis:32px}
+  #dashGrid .dash-controls [data-mini=play] {width:39px;height:39px;flex-basis:39px}
+  #dashGrid .dash-controls svg {width:18px;height:18px}
+  #dashGrid .dash-controls [data-mini=play] svg {width:19px;height:19px}
+  .vista {gap:16px 8px;padding:17px 15px}
+  .vista .dash-links {gap:5px}
+  .vista .dash-links button {font-size:.75rem;padding-inline:4px}
+}
+@media(max-width:375px){
+  :root {--gutter:12px}
+  #dashGrid #dashCover {width:24%}
+  #dashGrid .dash-music {padding:13px}
+  .vista .dash-links button {gap:3px;font-size:.73rem}
+  .vista .dash-links button svg {width:15px;height:15px}
+  .vista-clock span,.vista-extra>span {font-size:.78rem}
+}
+@media(max-width:340px) {
+  .vista .dash-links button svg {display:none}
+  #dashGrid .dash-music {flex-direction:row;align-items:center}
+  #dashGrid #dashCover {width:22%}
+  .app .card {padding:14px}
+}
+@media(prefers-reduced-motion:reduce) {
+  body :is(button,input,select,textarea,summary,a,dialog) {transition:none!important;animation:none!important}
+}
+
+/* Filters operate on presentation only and never override feature visibility. */
+.content [data-topic-off],.content [data-stack-off] {display:none!important}
+.app .station-focus > .grid-2 {grid-template-columns:minmax(0,1fr)}
+.app .station-focus {max-width:790px}
+.app #tab-music.station-focus .grid-2 {grid-template-columns:minmax(0,1fr)}
+.app .station-jumps {
+  display:flex;gap:3px;width:fit-content;max-width:100%;
+  border-radius:15px;background:#1a222f;padding:4px;
+  border:1px solid rgba(217,236,255,.06);margin-bottom:20px
+}
+.app .station-jumps button {font-size:.9rem;min-height:37px;border:0;border-radius:11px;padding:8px 17px}
+.app .station-jumps button[aria-pressed=true] {color:var(--text);background:#344356;box-shadow:0 1px 5px #0e15252b}
+#dashGrid .dash-four button[data-fire][aria-pressed=true] {
+  --on-color:var(--accent);--muted:#c8ddee;background:#24394d;border-color:#94cbff25
+}
+#dashGrid .dash-four button[aria-pressed=true] svg {color:var(--accent)}
+#dashGrid .dash-four button[data-fire][aria-pressed=true]:hover {background:#29445c}
+#dashGrid .dash-volume .row-between {min-width:0}
+#dashGrid .dash-music[data-idle] .dash-track {display:none}
+#dashGrid .dash-music[data-idle] .dash-controls {margin-top:19px;justify-content:start;gap:8px}
+#dashGrid .dash-music[data-idle] .dash-meta strong {margin:8px 0 3px}
+#dashGrid .dash-music[data-idle] #dashSource {font-weight:550}
+#dashGrid.empty::before {content:"Добавьте виджеты с помощью кнопки редактирования вверху."}
+.vista {background-position:50% 27%}
+@media(min-width:761px) and (max-width:1080px) {
+  .vista {background-position:center 31%}
+  #dashGrid .dash-music[data-idle] .dash-controls {gap:3px}
+}
+@media(max-width:760px){
+  .app .station-jumps {gap:2px;width:100%;margin-bottom:15px;flex-wrap:nowrap}
+  .app .station-jumps button {padding:8px 4px;flex:auto;min-height:36px;font-size:clamp(.755rem,3.54vw,.895rem)}
+  .vista {background-position:50% 35%}
+  #dashGrid .dash-music[data-idle] .dash-controls {gap:0;justify-content:space-between;margin-top:13px}
+  .app #tab-alice.station-focus .settings-chat {display:contents}
+}
+@media(max-width:364px){
+  .app .station-jumps button {font-size:.738rem}
+}
+
+#yandexAlarmCard {background:linear-gradient(112deg,#253749,var(--card) 90%)}
+#refreshYandexAlarms {width:40px;height:40px;padding:0;border-radius:13px;flex-shrink:0}
+#yandexAlarmCard .row-between {gap:12px}
+#yandexAlarmHint {margin:12px 0 0}
+#yandexAlarmRows details summary {font-size:.875rem;font-weight:520;color:var(--muted);padding:11px 0}
+#yandexAlarmRows .station-alarm {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:14px 0;border-bottom:1px solid #ffffff1a}
+#yandexAlarmRows .station-alarm time {color:var(--accent);font-weight:510;font-size:1.75rem;line-height:1.2;letter-spacing:-.025em}
+#yandexAlarmRows .station-alarm span {font-size:.9rem;line-height:1.5;overflow-wrap:anywhere}
+#yandexAlarmRows details .station-alarm,#yandexAlarmRows details .station-alarm time {color:var(--faint)}
+#cgOauthBanner {color:var(--muted);border:0;background:transparent;padding:0;font-size:.865rem}
+#agentOrchestratorBox {background:var(--well)!important;border-color:var(--line)!important}
+body .toggle-row input[type=checkbox] {
+  flex:0 0 41px;width:41px;height:25px;margin:0;
+  border-radius:20px;appearance:none;-webkit-appearance:none;
+  background:radial-gradient(circle at 12px 50%,#eef3ff 8px,transparent 9px) #44536a;
+  border:none;box-shadow:none;cursor:pointer
+}
+body .toggle-row input[type=checkbox]:checked {
+  background:radial-gradient(circle at 29px 50%,#15304a 8px,transparent 9px) var(--accent)
+}
+body .toggle-row input[type=checkbox]:disabled {opacity:.55}
+@media (forced-colors:active) {
+  body .toggle-row input[type=checkbox] {appearance:auto}
+}

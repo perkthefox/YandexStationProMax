@@ -69,6 +69,7 @@ if(ANDROID OR OPENSTATION_PLATFORM_MIDI)
         src/system/station_helpers.cpp
         src/system/accessibility_guard.cpp
         src/system/tv_app_control.cpp
+        src/system/tv_video.cpp
         src/system/smart_home.cpp
         src/hw/alsa_mixer.cpp
         src/hw/framebuffer_hw.cpp
@@ -90,6 +91,8 @@ if(ANDROID OR OPENSTATION_PLATFORM_MIDI)
         src/assistant/dictation_manager.cpp
         src/assistant/timer_manager.cpp
         src/assistant/assistant_manager.cpp
+        src/assistant/live_helper.cpp
+        src/assistant/live_trial.cpp
         src/assistant/factory_speech.cpp
         src/wyoming/wyoming_server.cpp
         src/pulsar/pulsar_lan.cpp
@@ -295,9 +298,26 @@ if(OPENSTATION_BUILD_TESTS)
     set(OPENSTATION_HEADER_ONLY_TESTS
         log_export_test
         volume_command_test
+        wake_feedback_test
+        dialogue_policy_test
+        compound_command_test
+        native_alarm_change_test
         conversation_context_test
         wake_interrupt_policy_test
         factory_policy_test
+        factory_detection_test
+        factory_vad_test
+        wake_input_boundary_test
+        live_trial_test
+        live_standby_test
+        live_catalogue_test
+        grounded_command_test
+        live_apps_test
+        live_alarms_test
+        live_actions_test
+        room_light_test
+        mic_capture_path_test
+        alarm_stop_policy_test
         wake_recovery_test
         music_speech_gate_test
         music_router_test
@@ -310,6 +330,14 @@ if(OPENSTATION_BUILD_TESTS)
         assistant_voices_test
         barge_onset_buffer_test
         audio_engine_policy_test
+        alarm_output_test
+        native_alarms_test
+        tv_widget_test
+        tv_glance_test
+        reply_caption_test
+        realtime_standby_test
+        tv_power_policy_test
+        yandex_iot_test
         daemon_instance_lock_test
         aec_filter_test
         alsa_card_discovery_test
@@ -341,6 +369,9 @@ if(OPENSTATION_BUILD_TESTS)
         ota_health_test
         playback_gap_policy_test
         quick_media_commands_test
+        video_request_test
+        tv_video_test
+        youtube_match_test
         remote_keys_test
         rtw_sdio_heal_test
         safe_mode_keys_test
@@ -369,12 +400,18 @@ if(OPENSTATION_BUILD_TESTS)
         openstation_add_test(${t} tests/${t}.cpp)
     endforeach()
 
+    if(NOT ANDROID)
+        openstation_add_test(live_helper_test tests/live_helper_test.cpp src/assistant/live_helper.cpp)
+        target_compile_definitions(live_helper_test PRIVATE OPENSTATION_LIVE_HELPER_TEST=1)
+    endif()
     openstation_add_test(tv_app_control_test tests/tv_app_control_test.cpp src/system/tv_app_control.cpp)
     openstation_add_test(grounded_search_test tests/grounded_search_test.cpp src/net/grounded_search.cpp)
     openstation_add_test(short_music_command_test tests/short_music_command_test.cpp
         src/assistant/gemini_live_parser.cpp src/assistant/assistant_catalog.cpp)
     openstation_add_test(live_event_gemini_parser_test tests/live_event_gemini_parser_test.cpp
         src/assistant/gemini_live_parser.cpp src/assistant/assistant_catalog.cpp)
+    openstation_add_test(native_alarm_sound_test tests/native_alarm_sound_test.cpp
+        src/assistant/assistant_catalog.cpp src/assistant/openai_realtime.cpp)
     openstation_add_test(openai_realtime_test tests/openai_realtime_test.cpp src/assistant/openai_realtime.cpp)
     openstation_add_test(golden_setup tests/tools/dump_legacy_setup.cpp src/assistant/assistant_catalog.cpp)
     set_tests_properties(golden_setup PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -383,6 +420,12 @@ if(OPENSTATION_BUILD_TESTS)
         add_test(NAME web_search_sources_test
             COMMAND "${OPENSTATION_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web_search_sources_test.cjs")
         set_tests_properties(web_search_sources_test PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+        add_test(NAME yandex_home_web_test
+            COMMAND "${OPENSTATION_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/yandex_home_web_test.cjs")
+        set_tests_properties(yandex_home_web_test PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+        add_test(NAME ota_install_ui_test
+            COMMAND "${OPENSTATION_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_install_ui_test.cjs")
+        set_tests_properties(ota_install_ui_test PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
         add_test(NAME plugin_install_ui_test
             COMMAND "${OPENSTATION_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_install_ui_test.cjs")
         set_tests_properties(plugin_install_ui_test PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -410,6 +453,15 @@ if(OPENSTATION_BUILD_TESTS)
         tests/assistant_personality_config_test.cpp
         src/config.cpp
     )
+    if(APPLE)
+        # Config validation calls canonical_a11y_component. Keep the parser
+        # and strip unused Android service code in all config host tests.
+        foreach(config_test IN ITEMS assistant_personality_config_test stability_test connect_test
+                                     native_vqe_config_test local_commands_test)
+            target_sources(${config_test} PRIVATE src/system/accessibility_guard.cpp)
+            target_link_options(${config_test} PRIVATE "-Wl,-dead_strip")
+        endforeach()
+    endif()
 
     openstation_add_test(volume_display_test
         tests/volume_display_test.cpp

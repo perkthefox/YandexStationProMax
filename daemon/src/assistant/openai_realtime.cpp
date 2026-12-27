@@ -1,4 +1,5 @@
 #include "assistant/openai_realtime.hpp"
+#include "assistant/wake_recovery_policy.hpp"
 
 #include "utils/base64.hpp"
 
@@ -517,6 +518,30 @@ ErrorInfo classify_upgrade_failure(const WsUpgradeInfo& info, const std::string&
     return out;
 }
 
+std::string probe_rejection(const json::Value& error) {
+    // Do not echo provider messages, request IDs, values or URLs. A model
+    // rejection during session creation differs from a bad update field.
+    const auto code = str_field(error, "code");
+    const auto param = str_field(error, "param");
+    const auto message = to_lower(str_field(error, "message"));
+    if (code == "model_not_found" || code == "model_not_available" || code == "model_access_denied")
+        return code;
+    if (message.find("live api") != std::string::npos || message.find("/v1/live") != std::string::npos)
+        return "live_protocol";
+    if (code == "invalid_model" || code == "unsupported_model" || code == "model_not_supported" ||
+        param == "model" || param == "session.model") return "model";
+    if (param.find("transcription") != std::string::npos) return "transcription";
+    if (param.find("turn_detection") != std::string::npos) return "turn_detection";
+    if (param.find("tools") != std::string::npos || param.find("tool_choice") != std::string::npos) return "tools";
+    if (param.find("voice") != std::string::npos) return "voice";
+    if (param.find("audio") != std::string::npos) return "audio";
+    if (param == "session.type" || param == "type") return "type";
+    if (message.find("model") != std::string::npos) return "model";
+    if (code == "invalid_value" || code == "unsupported_value" || code == "unknown_parameter" ||
+        code == "missing_required_parameter" || code == "unsupported_parameter") return code;
+    return "other";
+}
+
 ErrorInfo classify_inband_error(const json::Value& err, bool before_ready) {
     ErrorInfo out;
     const std::string type = str_field(err, "type");
@@ -706,35 +731,80 @@ void Session::request_response(std::vector<std::string>& tx) {
     created_ms_ = 0;  // stamped by take_due; response.created sets the precise time
 }
 
+void Session::reset_transcript_gate() {
+    transcript_gate_ = false;
+    gated_item_id_.clear();
+    gate_commit_ms_ = -1;
+    wake_continuation_ = false;
+    wake_possible_ = false;
+    deferred_wake_final_.clear();
+    deferred_wake_ms_ = 0;
+}
+
 void Session::discard_gated_input(std::vector<std::string>& tx) {
-    if (!transcript_gate_) return;
-    if (!gated_item_id_.empty()) {
+    if (!transcript_gate_ && wake_prefix_ids_.empty()) return;
+    auto remove_item = [&](const std::string& id) {
         Value del = make_event("conversation.item.delete", next_event_id());
-        del["item_id"] = Value::make_str(gated_item_id_);
+        del["item_id"] = Value::make_str(id);
         append(std::move(del), tx);
-        dropped_user_item_id_ = gated_item_id_;
+        dropped_user_item_id_ = id;
+    };
+    if (!gated_item_id_.empty()) {
+        remove_item(gated_item_id_);
     } else if (!awaiting_input_commit_.empty()) {
         discarded_commits_.push_back(awaiting_input_commit_);
     }
+    for (auto it = wake_prefix_ids_.rbegin(); it != wake_prefix_ids_.rend(); ++it)
+        remove_item(*it);
+    wake_prefix_ids_.clear();
+    wake_prefix_.clear();
     awaiting_input_commit_.clear();
     transcript_done_ = true;
-    transcript_gate_ = false;
-    gated_item_id_.clear();
-    gate_commit_ms_ = 0;
+    reset_transcript_gate();
 }
 
-std::vector<live::LiveEvent> Session::resolve_transcript_gate(const std::string& transcript, int64_t /*now_ms*/,
+std::vector<live::LiveEvent> Session::resolve_transcript_gate(const std::string& transcript, int64_t now_ms,
                                                              std::vector<std::string>& tx) {
     using Kind = live::LiveEvent::Kind;
     std::vector<live::LiveEvent> out;
     const std::string text = trim_ws(transcript);
     std::string reason;
-    if (text.empty()) {
+    if (deferred_wake_final_.empty() && gate_commit_ms_ >= 0 && now_ms - gate_commit_ms_ >= kTranscriptGateMs) {
+        reason = "transcription timeout";
+        ++diag_.dropped_empty;
+    } else if (text.empty()) {
         reason = "empty transcript";
         ++diag_.dropped_empty;
+    } else if (!params_.wake_addresses.empty() && wake_address_only(text,params_.wake_addresses)) {
+        // A name is a request to listen, not a question. Remove it before
+        // response.create so it cannot produce a greeting or a tool call.
+        reason = "wake only";
+        ++diag_.wake_only;
     } else if (is_echo_transcript(text, output_text_, prev_output_text_)) {
         reason = "echo of the reply: " + text;
         ++diag_.dropped_echo;
+    }
+    if (reason.empty() && (wake_continuation_ || wake_possible_)) {
+        // The first commit can contain only the name and a verb. A create
+        // now would start playback and close the mic over the actual request.
+        // Leave the native audio item in place, reopen the host commit gate,
+        // and defer BOTH the user event and response until the continuation.
+        if (gated_item_id_.empty() || wake_prefix_ids_.size() >= 8 ||
+            wake_prefix_.size() + text.size() > 8192) {
+            reason = "wake continuation limit";
+        } else if (wake_possible_) {
+            // ASR can finish before the local VAD confirms the next word.
+            // Keep the gate closed and pin its original deadline. Subsequent
+            // deltas/finals for this item are ignored by transcript_done_.
+            deferred_wake_final_ = text;
+            deferred_wake_ms_ = now_ms;
+            return out;
+        } else {
+            wake_prefix_ += text + " ";
+            wake_prefix_ids_.push_back(gated_item_id_);
+            reset_transcript_gate();
+            return out;
+        }
     }
     if (!reason.empty()) {
         // The item is already in the conversation: remove it so the model never sees its own
@@ -749,15 +819,15 @@ std::vector<live::LiveEvent> Session::resolve_transcript_gate(const std::string&
         if (!text.empty()) {
             live::LiveEvent ev;
             ev.kind = Kind::UserTextDelta;
-            ev.text = text;
+            ev.text = wake_prefix_ + text;
+            wake_prefix_.clear();
+            wake_prefix_ids_.clear();
             ev.user_text_is_late = true;
             ev.user_text_final = true;  // replaces the withheld deltas (never emitted)
             ev.item_id = gated_item_id_;
             out.push_back(std::move(ev));
         }
-        transcript_gate_ = false;
-        gated_item_id_.clear();
-        gate_commit_ms_ = 0;
+        reset_transcript_gate();
         request_response(tx);
     }
     return out;
@@ -1348,12 +1418,15 @@ std::vector<live::LiveEvent> Session::take_due(int64_t now_ms, std::vector<std::
     if (response_active_ && created_ms_ == 0) created_ms_ = now_ms;
 
     if (transcript_gate_) {
-        if (gate_commit_ms_ == 0) gate_commit_ms_ = now_ms;
-        if (now_ms - gate_commit_ms_ >= kTranscriptGateMs) {
-            // Fail closed: a late/failed transcription must never answer our own echo.
-            auto dropped = resolve_transcript_gate("", now_ms, tx);
-            for (auto& ev : dropped) if (ev.kind == Kind::TurnDropped) ev.text = "transcription timeout";
-            out.insert(out.end(), dropped.begin(), dropped.end());
+        if (gate_commit_ms_ < 0) gate_commit_ms_ = now_ms;
+        const bool expired = now_ms - gate_commit_ms_ >= kTranscriptGateMs;
+        if (!deferred_wake_final_.empty()) {
+            if (!wake_possible_ || expired || now_ms - deferred_wake_ms_ >= kWakeOnsetWaitMs) {
+                wake_possible_ = false;
+                out = resolve_transcript_gate(deferred_wake_final_, now_ms, tx);
+            }
+        } else if (expired) {
+            out = resolve_transcript_gate("", now_ms, tx);
         }
     }
 
@@ -1424,8 +1497,10 @@ bool Session::end_turn(std::vector<std::string>& tx, bool gate_on_transcript) {
     if (!appended_ || appended_ms_ < 100) return false;
     // A replacement voice turn must still pass the echo check even if the
     // previous one has not received its final transcript yet.
-    gate_on_transcript = gate_on_transcript || transcript_gate_;
-    discard_gated_input(tx);
+    gate_on_transcript = gate_on_transcript || transcript_gate_ || !wake_prefix_ids_.empty();
+    // A replacement of an unconfirmed ASR item supersedes the whole request.
+    // The next commit after an approved prefix belongs to the same request.
+    if (transcript_gate_) discard_gated_input(tx);
     awaiting_input_commit_ = next_event_id();
     append(make_event("input_audio_buffer.commit", awaiting_input_commit_), tx);
     transcript_done_ = !params_.transcription;
@@ -1436,7 +1511,7 @@ bool Session::end_turn(std::vector<std::string>& tx, bool gate_on_transcript) {
         // server transcribe it first (resolve_transcript_gate decides), no create yet.
         transcript_gate_ = true;
         gated_item_id_.clear();
-        gate_commit_ms_ = 0;  // stamped by take_due
+        gate_commit_ms_ = -1;  // stamped by take_due
         ++diag_.gated_turns;
         return true;
     }
@@ -1487,7 +1562,8 @@ void Session::send_text(const std::string& text, std::vector<std::string>& tx) {
 }
 
 void Session::send_tool_results(const std::vector<std::pair<std::string, json::Value>>& results,
-                                bool continue_turn, std::vector<std::string>& tx) {
+                                bool continue_turn, std::vector<std::string>& tx,
+                                const std::string& jpeg_base64) {
     for (const auto& result : results) {
         // A string result is already the text output; anything else is serialised.
         std::string output = result.second.is_str() ? result.second.str_val : result.second.dump(-1);
@@ -1512,6 +1588,21 @@ void Session::send_tool_results(const std::vector<std::pair<std::string, json::V
     // The explicit create below (when any) is the only one for this tool round.
     defer_create_ = false;
     if (!continue_turn) return;
+    // One ephemeral TV frame for this tool round. Never stuff base64 into
+    // function output, transcripts, receipts or replayed conversation history.
+    if (!jpeg_base64.empty() && jpeg_base64.size() <= 1024 * 1024) {
+        auto frame = make_event("conversation.item.create", next_event_id());
+        auto part = Value::make_obj();
+        part["type"] = Value::make_str("input_image");
+        part["image_url"] = Value::make_str("data:image/jpeg;base64," + jpeg_base64);
+        auto& item = frame["item"];
+        item = Value::make_obj();
+        item["type"] = Value::make_str("message");
+        item["role"] = Value::make_str("user");
+        item["content"] = Value::make_arr();
+        item["content"].push(std::move(part));
+        append(std::move(frame), tx);
+    }
     send_create(tx);
     response_active_ = true;
     ++create_seq_;
@@ -1570,12 +1661,14 @@ void Session::on_local_barge_in_played(uint64_t cur_played_48k, uint64_t prev_pl
 }
 
 void Session::clear_input_buffer(std::vector<std::string>& tx) {
+    if (!wake_prefix_ids_.empty() || !deferred_wake_final_.empty()) discard_gated_input(tx);
     append(make_event("input_audio_buffer.clear", next_event_id()), tx);
     appended_ = false;
     appended_ms_ = 0;
 }
 
 void Session::cancel_response(std::vector<std::string>& tx) {
+    if (!wake_prefix_ids_.empty() || !deferred_wake_final_.empty()) discard_gated_input(tx);
     // The server can finish before the user interrupts, while the tool calls
     // are still waiting for ASR or held by the host's transcript gate. The
     // host discards those events on interruption and will send no results.

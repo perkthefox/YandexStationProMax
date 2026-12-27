@@ -215,9 +215,10 @@ inline VolumeCommand parse_volume_command(const std::string& raw,const std::stri
     bool to=false,by=false;
     if(w.front()=="до"){to=true;pop();}
     else if(w.front()=="на"){by=true;pop();}
-    if(!w.empty()&&(w.back()=="процент"||w.back()=="процента"||w.back()=="процентов"))w.pop_back();
-    else if(!w.empty()&&(w.back()=="пунктов"||w.back()=="пункта"||w.back()=="пункт")) {
-        w.pop_back();
+    const bool percent = !w.empty() && (w.back()=="процент" || w.back()=="процента" || w.back()=="процентов");
+    const bool points = !w.empty() && (w.back()=="пунктов" || w.back()=="пункта" || w.back()=="пункт");
+    if (percent || points) w.pop_back();
+    if (points) {
         if(!w.empty()&&(w.back()=="процентных"||w.back()=="процентный"))w.pop_back();
     }
     int amount=0;
@@ -236,9 +237,37 @@ inline VolumeCommand parse_volume_command(const std::string& raw,const std::stri
         return {VolumeOperation::Clarify};
     }
     if(direction&&!to&&!by)return {VolumeOperation::Clarify};
-    if(by&&!direction&&!set)return {VolumeOperation::Clarify};
-    return direction&&!to?VolumeCommand{VolumeOperation::Relative,direction*amount}:VolumeCommand{VolumeOperation::Absolute,amount};
+    if (direction && !to) return {VolumeOperation::Relative, direction * amount};
+    // An unqualified absolute level uses the ten-position scale. Explicit units,
+    // relative movements and already converted percentages retain their values.
+    if (!percent && !points && amount >= 1 && amount <= 10) amount *= 10;
+    return {VolumeOperation::Absolute, amount};
 }
+inline bool mentions_alarm_volume(const std::string& text) {
+    const auto normalized = normalize_volume_phrase(text);
+    return normalized.find("будильник") != std::string::npos &&
+        (normalized.find("громк") != std::string::npos || normalized.find("тиш") != std::string::npos ||
+         normalized.find("громче") != std::string::npos || normalized.find("звук") != std::string::npos);
+}
+
+// Reuse the normal command parser only for an unambiguous absolute alarm volume.
+// Never let a relative command change the speaker's main volume by accident.
+inline VolumeCommand parse_alarm_volume_command(const std::string& raw, const std::string& names) {
+    if (raw.find('"')!=std::string::npos || raw.find("«")!=std::string::npos ||
+        raw.find("“")!=std::string::npos) return {};
+    auto text = normalize_volume_phrase(raw);
+    for (const std::string& phrase : {std::string("громкость будильника"), std::string("громкость будильников"),
+                                      std::string("громкость на будильнике"), std::string("громкость для будильника")}) {
+        auto pos = text.find(phrase);
+        if (pos == std::string::npos) continue;
+        text.replace(pos, phrase.size(), "громкость");
+        const auto cmd = parse_volume_command(text, names);
+        if (cmd.operation == VolumeOperation::Absolute && cmd.amount > 0) return cmd;
+        return {};
+    }
+    return {};
+}
+
 inline json::Value volume_command_args(const VolumeCommand& command) {
     auto args=json::Value::make_obj();
     if(command.operation==VolumeOperation::Absolute) args["percent"]=json::Value::make_int(command.amount);

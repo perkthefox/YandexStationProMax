@@ -68,8 +68,30 @@ int main() {
         expect("поставь громкость на "+token+"%",O::Absolute,n);
         expect("а если громче на "+token+" процентов?",O::Relative,n);
         expect("тише на "+token+" процентов",O::Relative,-n);
-        expect("уменьши громкость до "+token,O::Absolute,n);
+        const int level = (n >= 1 && n <= 10) ? n * 10 : n;
+        expect("громкость "+token,O::Absolute,level);
+        expect("громкость на "+token,O::Absolute,level);
+        expect("поставь громкость на "+token,O::Absolute,level);
+        expect("уменьши громкость до "+token,O::Absolute,level);
+        expect("тише на "+token,O::Relative,-n);
+        expect("громче на "+token,O::Relative,n);
+        expect("громкость "+token+" пунктов",O::Absolute,n);
     }
+    for (int n = 1; n <= 100; ++n) {
+        for (auto number : {std::to_string(n), spoken(n)}) {
+            auto alarm = parse_alarm_volume_command("громкость будильника " + number, "алиса");
+            assert(alarm.operation == O::Absolute && alarm.amount == (n <= 10 ? n * 10 : n));
+            assert(parse_alarm_volume_command("громкость будильника " + number + "%", "алиса").amount == n);
+            assert(parse_volume_command("громкость будильника " + number, "алиса").operation == O::None);
+        }
+    }
+    assert(parse_alarm_volume_command("Установи громкость будильника на пять", "алиса").amount == 50);
+    assert(parse_alarm_volume_command("убавь громкость будильника на пять", "алиса").operation == O::None);
+    assert(parse_alarm_volume_command("громкость три", "алиса").operation == O::None);
+    assert(parse_alarm_volume_command("не ставь громкость будильника 10", "алиса").operation == O::None);
+    assert(parse_alarm_volume_command("громкость будильника 0", "алиса").operation == O::None);
+    assert(mentions_alarm_volume("Громкость будильника 10"));
+    assert(!mentions_alarm_volume("Громкость 10"));
     expect("Алиса, громкость пятнадцать процентов.",O::Absolute,15);
     expect("А если громче на пятнадцать процентов?",O::Relative,15);
     expect("Алиса тише",O::Relative,-kVoiceVolumeStep);
@@ -108,7 +130,7 @@ int main() {
     expect("«Алиса, громче на сорок процентов»",O::None);
     for(const auto* s:{"громкость 15 или 57","громкость 15 57","громкость -15","громкость −15","громкость - 15",
         "громкость 15.5%","громкость 15,5 процента","громкость полтора процента","тише на","громкость",
-        "громкость на 15","громче 15","громкость двадцать тридцать","громкость на сколько-то процентов"}) expect(s,O::Clarify);
+        "громче 15","громкость двадцать тридцать","громкость на сколько-то процентов"}) expect(s,O::Clarify);
     for(const auto* s:{"Алиса стоп","Алиса расскажи сказку","пауза","дальше","продолжи","не делай громче",
         "скажи громкость пятнадцать","что значит громче","громкость 15 и поставь музыку","сделай голос тише",
         "увеличь громкость сабвуфера до 15","громкость телевизора 15","какая сейчас громкость",

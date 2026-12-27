@@ -67,7 +67,7 @@ public:
         // The TV controller reports whether a UI step succeeded separately
         // from whether the requested content started. A later turn must not
         // infer successful playback just because an intent was accepted.
-        const bool app = name == "manage_apps" && action && action->is_str();
+        const bool app = (name == "manage_apps" || name == "play_video") && action && action->is_str();
         const bool unverified_play = app && action->str_val == "play" &&
             (!playback || !playback->is_bool() || !playback->as_bool());
         const bool unverified_text = app && (action->str_val == "search" || action->str_val == "type") &&

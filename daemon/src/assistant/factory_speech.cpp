@@ -1,4 +1,6 @@
 #include "assistant/factory_speech.hpp"
+#include "assistant/factory_detection.hpp"
+#include "assistant/factory_light.hpp"
 #include "assistant/fft512.hpp"
 #include "utils/logger.hpp"
 #include <mbedtls/sha256.h>
@@ -264,13 +266,14 @@ constexpr Word actions[] = {Word::Stop, Word::Enough, Word::Louder, Word::Quiete
 struct Result {
     Scores scores{};
     Word word = Word::Count;
-    bool talking = false;
+    FactoryVad::Phase phase = FactoryVad::Phase::Quiet;
 };
 
 // One streaming state per audio direction. PCM is never written to disk.
 class Stream {
     const Models& models_;
     Decoder commands_, activity_, wake_;
+    FactoryLight lights_;
     bool alt_ = false, reference_ = false;
     std::array<float,400> pcm_{};
     size_t used_ = 0, frames_ = 0;
@@ -279,8 +282,7 @@ class Stream {
     std::array<std::array<float,13>,600> means_{};
     std::array<double,13> sum_{};
     std::array<float,91> splice_{};
-    unsigned run_ = 0;
-    bool talking_ = false;
+    FactoryVad vad_;
     uint32_t rng_ = 42;
 
     void project(float energy, const float* spectrum, float* features) {
@@ -313,17 +315,12 @@ class Stream {
         models_.fft.magnitude<400>(frame, magnitude);
         models_.mel.apply(magnitude, mel);
         Result out;
+        float voice = 0;
         if (models_.vad_ok && !reference_) {
             float p[2];
             activity_.infer(mel, p);
-            // A high-confidence onset arms a transition. Keep it through
-            // ambiguous frames, cancel on strong contrary evidence. The
-            // installed model specifies 20 frames for both directions.
-            if (p[talking_ ? 1 : 0] >= .9f) run_ = 0;
-            else if (run_ || p[talking_ ? 0 : 1] >= .9f) {
-                if (++run_ >= 20) { talking_ = !talking_; run_ = 0; }
-            }
-            out.talking = talking_;
+            voice = p[1];
+            out.phase = vad_.observe(p[0], p[1]);
         }
         if (alt_ ? models_.second_ok : models_.first_ok) {
             float p[2], projected[40];
@@ -349,6 +346,11 @@ class Stream {
             score = std::max(score, value);
             if (value >= thresholds[k] && (out.word == Word::Count || k < 2)) out.word = actions[k];
         }
+        const auto light = lights_.step(p, out.phase == FactoryVad::Phase::Talking,
+                                         out.word != Word::Count, voice);
+        out.scores[Word::LightOn] = light.on;
+        out.scores[Word::LightOff] = light.off;
+        if (out.word == Word::Count) out.word = light.word;
         ++frames_;
         return out;
     }
@@ -364,10 +366,11 @@ public:
             wake_.set(alt ? models_.second : models_.name);
         }
         commands_.reset();
+        lights_.reset();
         activity_.reset();
         wake_.reset();
-        used_ = frames_ = run_ = 0;
-        talking_ = false;
+        used_ = frames_ = 0;
+        vad_ = {};
         command_scores_ = {};
         wake_scores_ = {};
         means_ = {};
@@ -397,8 +400,12 @@ void FactorySpeech::start(Callback callback) {
         loading_ = true;
         reference_until_ = {};
         hits_ = echoes_ = frames_ = drops_ = starts_ = ends_ = 0;
+        mic_drops_ = mic_lost_ = clean_frames_ = clean_hits_ = clean_shed_ = 0;
+        rejected_ = accepted_ = 0;
+        for (auto& counters : volume_) counters.reset();
+        last_quiet_ = {};
         lag_ = 0;
-        talking_ = false;
+        vad_phase_ = FactoryVad::Phase::Quiet;
         for (auto& p : peak_) p = 0;
     }
     worker_ = std::thread(&FactorySpeech::run, this, std::move(callback));
@@ -413,12 +420,14 @@ void FactorySpeech::stop() {
     }
     cv_.notify_one();
     if (worker_.joinable()) worker_.join();
+    vad_phase_ = FactoryVad::Phase::Quiet;
     std::lock_guard<std::mutex> lock(mu_);
     mic_ = {};
     render_ = {};
 }
 
-void FactorySpeech::feed(const int16_t* pcm, size_t count, uint64_t epoch, bool reference, bool alt) {
+void FactorySpeech::feed(const int16_t* pcm, size_t count, uint64_t epoch, bool reference, bool alt,
+                         const int16_t* enhanced, bool standalone_volume) {
     if (!ready_ || !count || !pcm) return;
     const auto now = tick();
     constexpr size_t limit = 16 * 240;
@@ -426,12 +435,27 @@ void FactorySpeech::feed(const int16_t* pcm, size_t count, uint64_t epoch, bool 
     if (quitting_ || !ready_) return;
     auto& q = reference ? render_ : mic_;
     const bool overflow = q.pcm.size() + count > limit;
-    if (overflow) ++drops_;
+    if (overflow) {
+        ++drops_;
+        if (!reference) {
+            ++mic_drops_;
+            mic_lost_.fetch_add(q.pcm.size()+count-std::min(count,limit));
+        }
+    }
     if (epoch != q.epoch || q.alternate != alt || now - q.end_ms > 240 || overflow) {
         q.alternate = alt;
         q.gap = true;
         q.pcm.clear();
+        q.enhanced.clear();
+        q.clean_gap=true;
     }
+    if (!reference && enhanced) {
+        q.enhanced.insert(q.enhanced.end(), enhanced+count-std::min(count,limit),enhanced+count);
+    } else {
+        q.enhanced.clear();
+        q.clean_gap=true;
+    }
+    q.standalone_volume = !reference && standalone_volume;
     q.end_ms = now;
     q.epoch = epoch;
     q.pcm.insert(q.pcm.end(), pcm + count - std::min(count, limit), pcm + count);
@@ -450,7 +474,9 @@ void FactorySpeech::run(Callback callback) {
         LOGI("FactorySpeech", "No compatible command model, keeping wake decoder");
         return;
     }
-    Stream mic(models,false), render(models,true);
+    // All streams read the same immutable weights. Extra command decoding
+    // uses existing post-AEC samples only during playback, never extra capture.
+    Stream mic(models,false), render(models,true), clean(models,true);
     Input in, out;
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -462,23 +488,27 @@ void FactorySpeech::run(Callback callback) {
     }
     LOGI("FactorySpeech", "Local models ready (primary=%d alternate=%d activity=%d)",
          models.first_ok, models.second_ok, models.vad_ok);
-    Word pending = Count;
-    int64_t due = 0;
-    std::array<int64_t, Count> cooldown{};
-    uint64_t epoch = 0;
+    FactoryDetection decision;
+    StandaloneVolume idle;
+    bool idle_mode = false;
+    bool reset_clean = true;
     while (true) {
         {
             std::unique_lock<std::mutex> lock(mu_);
             auto wake = [&] { return quitting_ || !mic_.pcm.empty() || !render_.pcm.empty(); };
-            if (pending == Count) cv_.wait(lock, wake);
-            else cv_.wait_until(lock, Clock::time_point(std::chrono::milliseconds(due)), wake);
+            if (decision.pending == Count) cv_.wait(lock, wake);
+            else cv_.wait_until(lock, Clock::time_point(std::chrono::milliseconds(decision.due)), wake);
             if (quitting_) return;
             auto take = [](Input& src, Input& dest) {
                 dest.pcm.clear();
                 src.pcm.swap(dest.pcm);
+                dest.enhanced.clear();
+                src.enhanced.swap(dest.enhanced);
+                dest.clean_gap=std::exchange(src.clean_gap,false);
                 dest.epoch = src.epoch;
                 dest.end_ms = src.end_ms;
                 dest.alternate = src.alternate;
+                dest.standalone_volume = src.standalone_volume;
                 dest.gap = std::exchange(src.gap, false);
             };
             take(render_, out);
@@ -494,41 +524,85 @@ void FactorySpeech::run(Callback callback) {
                 reference_until_[w] = out.end_ms + 1500;
             }
         });
+        if (in.gap || (!in.pcm.empty() && idle_mode != in.standalone_volume)) {
+            idle_mode = in.standalone_volume;
+            idle.reset();
+            if (StandaloneVolume::volume(decision.pending)) decision.reset();
+        }
         if (in.gap) {
             mic.reset(in.alternate);
-            talking_ = false;
+            vad_phase_ = FactoryVad::Phase::Quiet;
             for (auto& p : peak_) p = 0;
-            pending = Count;
+            decision.reset();
         }
         mic.feed(in.pcm, [&](const Result& r) {
             ++frames_;
-            if (r.talking != talking_.load()) {
-                talking_ = r.talking;
-                if (r.talking) ++starts_;
-                else ++ends_;
+            const auto prior = vad_phase_.load();
+            if (r.phase != prior) {
+                vad_phase_ = r.phase;
+                if (r.phase == FactoryVad::Phase::Talking) ++starts_;
+                else if (prior == FactoryVad::Phase::Talking) ++ends_;
             }
             for (int w = 0; w < Count; ++w) {
                 const int value = static_cast<int>(r.scores[w] * 1000);
                 if (value > peak_[w]) peak_[w] = value;
             }
-            auto w = r.word;
-            if (w == Count || in.end_ms < cooldown[w]) return;
-            if (pending != Count && !(pending == Wake && (w == Stop || w == Enough))) return;
-            pending = w;
-            epoch = in.epoch;
-            due = in.end_ms + 50;
+            auto word = r.word;
+            if (idle_mode) {
+                for (Word direction : {Quieter, Louder}) {
+                    auto& counts = volume_[direction == Louder];
+                    if (word != direction) {
+                        if (r.scores[direction] >= .2f) ++counts.weak;
+                    } else if (r.phase == FactoryVad::Phase::Quiet) ++counts.quiet;
+                    else if (r.phase == FactoryVad::Phase::Starting) ++counts.starting;
+                    else ++counts.talking;
+                }
+                const float score = StandaloneVolume::volume(word) ? r.scores[word] : 0;
+                QuietWindow summary;
+                word = idle.observe(word, score, r.phase, r.scores[Quieter], &summary);
+                if (summary.duration) {
+                    std::lock_guard<std::mutex> guard(mu_);
+                    last_quiet_ = summary;
+                }
+                if (StandaloneVolume::volume(word)) ++volume_[word == Louder].isolated;
+            }
+            decision.offer(word,in.epoch,in.end_ms,false);
         });
-        if (!in.pcm.empty()) lag_ = std::max<int64_t>(0, tick()-in.end_ms);
-        if (pending == Count || tick() < due) continue;
-        const Word word = std::exchange(pending, Count);
-        if (tick() - due > 240) continue;
-        cooldown[word] = tick() + (word == Wake ? 1200 : 650);
-        if (echoed(word, epoch)) {
-            ++echoes_;
-            continue;
+        if (in.clean_gap || in.gap) reset_clean=true;
+        if (!in.enhanced.empty()) {
+            // Under overload shed only the supplemental decoder. Never add
+            // latency by replaying old mic blocks or delaying the primary.
+            if (in.enhanced.size()>16*100 || tick()-in.end_ms>70) {
+                ++clean_shed_;
+                reset_clean=true;
+            } else {
+                if (reset_clean) clean.reset(in.alternate);
+                reset_clean=false;
+                clean.feed(in.enhanced,[&](const Result& r) {
+                    ++clean_frames_;
+                    if (!idle_mode || !StandaloneVolume::volume(r.word))
+                        decision.offer(r.word,in.epoch,in.end_ms,true);
+                });
+            }
         }
-        if (word == Stop || word == Enough) ++hits_;
-        callback(word, epoch);
+        if (!in.pcm.empty()) lag_ = std::max<int64_t>(0, tick()-in.end_ms);
+        decision.deliver(tick(),[&](Word w, uint64_t epoch) {
+            if (!echoed(w,epoch)) return false;
+            ++echoes_;
+            if (StandaloneVolume::volume(w)) ++volume_[w == Louder].echo;
+            return true;
+        },[&](Word w,uint64_t epoch,bool enhanced) {
+            if (!callback(w,epoch)) {
+                if (StandaloneVolume::volume(w)) ++volume_[w == Louder].rejected;
+                ++rejected_;
+                return false;
+            }
+            if (StandaloneVolume::volume(w)) ++volume_[w == Louder].applied;
+            ++accepted_;
+            if (enhanced) ++clean_hits_;
+            if (w==Stop || w==Enough) ++hits_;
+            return true;
+        });
     }
 }
 } // namespace openstation
